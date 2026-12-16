@@ -1,0 +1,13 @@
+NYOR 1.2  |  Windows 11
+Humanon una ang download, dayon right-click sa NYOR tray icon ug pilia ang Exit.
+I-extract ang ZIP ug ilisi ang NYOR.exe sa daang folder. I-backup ang daang EXE.
+Magpabilin ang saved settings. Dili kinahanglan ang administrator.
+
+Pilia ang Router, Cloudflare o Google nga card. Click Loss, Ping o Jitter.
+Ang counter ubos sa graph nag-ihap kung kapila nga dungan walay reply ang
+Cloudflare ug Google samtang nitubag ang router. Dili kini sukod sa game loss.
+Sa Compact, double-click sa sulod aron mobalik sa dashboard.
+Click Mint / Color aron mag-ilis sa kolor. Sa Gaming and files, ang speed
+limit para ra sa files nga gisugdan sulod sa NYOR. Wala kini mag-usab sa router.
+
+Unsigned ang EXE. Tan-awa ang README.md para sa build ug test instructions.

@@ -1,0 +1,235 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Net.NetworkInformation;
+
+partial class Dashboard {
+    static Color ink=Color.FromArgb(240,244,249),line=Color.FromArgb(44,49,60);
+    static Color[] colors={Color.FromArgb(103,242,201),Color.FromArgb(125,196,255),Color.FromArgb(194,164,255),Color.FromArgb(255,179,137)};
+    Comparison comparison=new Comparison();
+    Button[] tabs=new Button[3];
+    Button accent,compact;
+    ToolTip tips=new ToolTip();
+    int graph,theme;
+    Form mini;
+    string uiFile {get{return Path.Combine(Path.GetDirectoryName(config),"appearance.txt");}}
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr h,int id,ref int v,int size);
+    static void Dark(Form f){
+        if(Environment.OSVersion.Platform!=PlatformID.Win32NT)return;
+        try{int on=1,black=0; DwmSetWindowAttribute(f.Handle,20,ref on,4);DwmSetWindowAttribute(f.Handle,35,ref black,4);}catch(ExternalException){}
+    }
+    static string Gateway(){
+        try{
+            var ips=NetworkInterface.GetAllNetworkInterfaces().Where(n=>n.OperationalStatus==OperationalStatus.Up &&
+                (n.NetworkInterfaceType==NetworkInterfaceType.Ethernet||n.NetworkInterfaceType==NetworkInterfaceType.Wireless80211))
+                .SelectMany(n=>n.GetIPProperties().GatewayAddresses).Select(i=>i.Address)
+                .Where(a=>a.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork && !a.Equals(System.Net.IPAddress.Any))
+                .Select(a=>a.ToString()).ToList();
+            return ips.FirstOrDefault()??"";
+        }catch{return "";}
+    }
+    static GraphicsPath Shape(Rectangle r,int rad){
+        var p=new GraphicsPath();int d=rad*2;
+        p.AddArc(r.Left,r.Top,d,d,180,90);p.AddArc(r.Right-d,r.Top,d,d,270,90);
+        p.AddArc(r.Right-d,r.Bottom-d,d,d,0,90);p.AddArc(r.Left,r.Bottom-d,d,d,90,90);p.CloseFigure();return p;
+    }
+    static void Tile(Graphics g,Rectangle rect,Color fill,Color edge,int rad=12){
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        using(var p=Shape(rect,rad))using(var brush=new SolidBrush(fill))using(var pen=new Pen(edge)){
+            g.FillPath(brush,p);g.DrawPath(pen,p);
+        }
+    }
+    static void Ink(Graphics g,string s,int x,int y,Color col,int size=14,bool heavy=false){
+        using(var font=Face(size,heavy))using(var brush=new SolidBrush(col))g.DrawString(s,font,brush,x,y);
+    }
+    class SoftButton:Button{
+        public Action<Graphics> DrawContent;
+        int glow;
+        bool hot;
+        Timer fade=new Timer{Interval=20};
+        public SoftButton(){
+            DoubleBuffered=true;
+            fade.Tick+=delegate{glow+=hot?6:-6;glow=Math.Max(0,Math.Min(30,glow));Invalidate();if(glow==0||glow==30)fade.Stop();};
+        }
+        protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hot=true;fade.Start();}
+        protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hot=false;fade.Start();}
+        protected override void Dispose(bool disposing){if(disposing)fade.Dispose();base.Dispose(disposing);}
+        protected override void OnPaint(PaintEventArgs e){
+            var g=e.Graphics;g.Clear(Parent is MonitorPanel && DrawContent==null?card:Parent.BackColor);
+            var r=new Rectangle(1,1,Width-3,Height-3);
+            if(DrawContent!=null)DrawContent(g);
+            else{
+                Tile(g,r,Enabled?BackColor:card,Focused&&ShowFocusCues?Color.White:BackColor,8);
+                TextRenderer.DrawText(g,Text,Font,ClientRectangle,Enabled?ForeColor:muted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix);
+            }
+            if(glow>0 && Enabled)Tile(g,r,Color.FromArgb(glow,Color.White),Color.Transparent,8);
+            if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,new Rectangle(6,5,Width-12,Height-10));
+        }
+    }
+    void Style(Button b,bool active){
+        b.BackColor=active?mint:field;b.ForeColor=active?Color.Black:ink;
+    }
+    void SelectTarget(int index){
+        selected=index;
+        foreach(var b in select)b.Invalidate();
+        monitor.Invalidate();if(mini!=null)mini.Invalidate();
+    }
+    void ChangeGraph(int index){
+        graph=index;for(int i=0;i<3;i++)Style(tabs[i],i==graph);monitor.Invalidate();
+    }
+    void ApplyTheme(){
+        mint=colors[theme];accent.Text=new[]{"Mint","Sky","Violet","Peach"}[theme]+"  /  Color";
+        accent.ForeColor=mint;start.BackColor=mint;bar.BackColor=mint;detected.ForeColor=status.ForeColor=mint;
+        foreach(var l in Controls.OfType<Label>())if(l.Text=="NYOR")l.ForeColor=mint;
+        values[0].ForeColor=mint;
+        for(int i=0;i<3;i++)Style(modes[i],mode==i);
+        ChangeGraph(graph);SelectTarget(selected);Invalidate(true);
+    }
+    string Delay(ProbeStats p){return p.Last==-2?"—":p.Last<0?"Miss":p.Last+" ms";}
+    void TargetCard(Graphics g,int i){
+        var p=probes[i];int w=select[i].Width;bool active=selected==i;
+        Tile(g,new Rectangle(1,1,w-3,128),active?Color.FromArgb(20,29,34):card,active?mint:line);
+        Color state=HealthColor(p);
+        Ink(g,titles[i],15,11,ink,16,true);
+        using(var dot=new SolidBrush(state))g.FillEllipse(dot,w-93,19,7,7);
+        Ink(g,p.Health,w-81,12,state,13,true);
+        Ink(g,targets[i]==""?"No gateway":targets[i],15,33,muted,12);
+        Ink(g,Delay(p),14,53,ink,24,true);
+        Ink(g,"Jitter   "+(p.Recent.Jitter<0?"—":p.Recent.Jitter.ToString("0.0")+" ms"),w-128,62,muted,13);
+        Ink(g,"Last 60",15,89,muted,12);Ink(g,"5 min",w/3+8,89,muted,12);Ink(g,"Session",w*2/3,89,muted,12);
+        Ink(g,ProbeStats.Percent(p.LiveLost,p.Recent.Data.Count),15,104,state,14,true);
+        Ink(g,ProbeStats.Percent(p.WindowLost,p.History.Count),w/3+8,104,ink,14,true);
+        Ink(g,ProbeStats.Percent(p.Lost,p.Sent),w*2/3,104,ink,14,true);
+    }
+    void SetupMonitor(){
+        targets[0]=Gateway();
+        toggle=Btn("Gaming and files",0,0,153,delegate{
+            monitor.Visible=!monitor.Visible;toggle.Text=monitor.Visible?"Gaming and files":"Network health";
+            if(monitor.Visible)monitor.BringToFront();Invalidate(true);
+        });
+        compact=Btn("Compact",0,0,106,ShowMini);
+        accent=Btn("",0,0,123,delegate{
+            theme=(theme+1)%colors.Length;ApplyTheme();
+            try{Directory.CreateDirectory(Path.GetDirectoryName(config));File.WriteAllText(uiFile,theme.ToString());}
+            catch(Exception ex){Warn(ex.Message);}
+        });
+        tips.SetToolTip(accent,"Cycle accent color");tips.SetToolTip(compact,"Open a small always-on-top monitor");
+        Place(monitor,0,60,ClientSize.Width,ClientSize.Height-123);
+        monitor.Paint+=PaintMonitor;
+        for(int i=0;i<3;i++){
+            int j=i;
+            var b=(SoftButton)Btn(titles[i],0,0,240,delegate{SelectTarget(j);});
+            b.DrawContent=g=>TargetCard(g,j);b.AccessibleName="Inspect "+titles[i];select[i]=b;
+            monitor.Controls.Add(b);
+            tabs[i]=Btn(new[]{"Loss","Ping","Jitter"}[i],0,0,73,delegate{ChangeGraph(j);});
+            monitor.Controls.Add(tabs[i]);
+        }
+        timeout=new NumericUpDown{Font=Face(15),BackColor=field,ForeColor=Color.White,Minimum=250,Maximum=5000,Increment=50,Value=850};
+        alerts=new CheckBox{Text="Tray alerts",FlatStyle=FlatStyle.Flat,Checked=true,ForeColor=ink};
+        monitor.Controls.Add(timeout);monitor.Controls.Add(alerts);
+        saveNet=Btn("Save prefs",0,0,118,delegate{
+            try{
+                Directory.CreateDirectory(Path.GetDirectoryName(config));
+                File.WriteAllLines(prefs,new[]{timeout.Value.ToString(),alerts.Checked.ToString()});
+                lastNote="Monitoring preferences saved";monitor.Invalidate();
+            }catch(Exception ex){Warn(ex.Message);}
+        });monitor.Controls.Add(saveNet);
+        try{
+            if(File.Exists(prefs)){
+                var lines=File.ReadAllLines(prefs);int ms;bool on;
+                if(lines.Length==2 && int.TryParse(lines[0],out ms) && ms>=250 && ms<=5000 && bool.TryParse(lines[1],out on)){
+                    timeout.Value=ms;alerts.Checked=on;
+                }
+            }
+            int t;if(File.Exists(uiFile)&&int.TryParse(File.ReadAllText(uiFile),out t)&&t>=0&&t<colors.Length)theme=t;
+        }catch(Exception ex){Warn(ex.Message);}
+        ApplyTheme();Arrange();
+    }
+    Button saveNet,hideBtn,exitBtn;
+    void Arrange(){
+        if(saveNet==null || WindowState==FormWindowState.Minimized)return;
+        int w=ClientSize.Width,h=ClientSize.Height;
+        monitor.SetBounds(0,60,w,h-123);int a=monitor.Height;
+        for(int i=0;i<3;i++){
+            int x=24+i*(w-36)/3;
+            select[i].SetBounds(x,39,24+(i+1)*(w-36)/3-x-12,132);
+            tabs[i].SetBounds(w-277+79*i,187,74,32);
+        }
+        timeout.SetBounds(116,a-33,85,26);alerts.SetBounds(221,a-35,110,28);
+        saveNet.SetBounds(w-146,a-38,122,34);
+        startup.Top=h-46;toggle.SetBounds(w-554,h-49,153,34);compact.SetBounds(w-391,h-49,106,34);
+        accent.SetBounds(w-275,h-49,108,34);hideBtn.SetBounds(w-157,h-49,64,34);exitBtn.SetBounds(w-87,h-49,64,34);
+        status.Left=w-385;
+        int column=(w-50)/5;
+        for(int i=0;i<5;i++){
+            values[i].Left=metricLabels[i].Left=25+column*i;
+            values[i].Width=metricLabels[i].Width=column-3;
+        }
+        monitor.Invalidate(true);Invalidate();
+    }
+    void PaintMonitor(object sender,PaintEventArgs e){
+        var g=e.Graphics;int w=monitor.Width,h=monitor.Height;
+        Ink(g,"Network health",23,1,ink,21,true);
+        Ink(g,"Session    "+((int)session.Elapsed.TotalHours).ToString("00")+session.Elapsed.ToString(@"\:mm\:ss"),w-183,6,muted,14);
+        var p=probes[selected];
+        int bottom=h-150;
+        Tile(g,new Rectangle(24,179,w-48,h-272),card,line);
+        Ink(g,titles[selected]+"    /    "+new[]{"Rolling loss","Ping","Jitter"}[graph],40,192,ink,17,true);
+        Ink(g,"Last 5 min",w-374,196,muted,13);
+        DrawHistory(g,p,w,bottom);
+        Ink(g,"Last 60    "+p.LiveLost+" / "+p.Recent.Data.Count+" missed     •     5 min    "+p.WindowLost+" / "+p.History.Count+" missed",41,bottom+8,muted,13);
+        Ink(g,"Session    "+p.Sent+" sent      "+p.Received+" received      "+p.Lost+" missed      "+p.Errors+" local errors",41,bottom+29,ink,14,true);
+        Ink(g,"Both internet targets missed while router replied     "+comparison.Both+" / "+comparison.Count+" recent rounds",23,h-86,comparison.Both>0?amber:muted,14,true);
+        Ink(g,lastNote,23,h-65,lilac,13);
+        Ink(g,"Timeout ms",23,h-31,muted,14);
+    }
+    void DrawHistory(Graphics g,ProbeStats p,int w,int bottom){
+        var a=p.History;int top=231;
+        if(bottom<=top)return;
+        Func<ProbeStats.Point,double> value=v=>graph==0?v.Rolling:graph==1?v.Ms:v.Jitter;
+        double step=graph==0?5:10;
+        double max=Math.Max(1,Math.Ceiling(a.Select(value).DefaultIfEmpty(0).Max()/step))*step;
+        string unit=graph==0?"%":" ms";
+        using(var grid=new Pen(line))for(int i=0;i<=4;i++){
+            int y=top+(bottom-top)*i/4;g.DrawLine(grid,108,y,w-45,y);
+            if(i%2==0)Ink(g,(max*(4-i)/4).ToString("0.#")+unit,39,y-9,muted,12);
+        }
+        long now=session.ElapsedMilliseconds;
+        if(a.Count==0){Ink(g,"Waiting for a valid probe",130,top+5,muted);return;}
+        using(var pen=new Pen(mint,2))using(var dot=new SolidBrush(amber))using(var ok=new SolidBrush(mint)){
+            PointF last=new PointF();long prior=long.MinValue;
+            foreach(var v in a){
+                float x=(float)(w-46-(w-155)*(now-v.At)/300000.0);
+                if(x<108)continue;
+                double n=value(v);var pt=new PointF(x,(float)(bottom-Math.Max(0,n)*(bottom-top)/max));
+                if(n>=0){
+                    if(prior!=long.MinValue && v.At-prior<8000)g.DrawLine(pen,last,pt);
+                    g.FillEllipse(ok,x-1,pt.Y-1,2,2);last=pt;prior=v.At;
+                }else prior=long.MinValue;
+                if(v.Ms<0)g.FillEllipse(dot,x-3,pt.Y-3,6,6);
+            }
+        }
+    }
+    class MiniForm:Form {public MiniForm(){DoubleBuffered=true;}}
+    void ShowMini(){
+        if(mini!=null){mini.Activate();return;}
+        var f=new MiniForm{Text="NYOR   /   Double-click to restore",TopMost=true,BackColor=Color.Black,FormBorderStyle=FormBorderStyle.FixedToolWindow,StartPosition=FormStartPosition.Manual,ClientSize=new Size(340,82)};
+        mini=f;var bounds=Screen.FromControl(this).WorkingArea;
+        f.Location=new Point(bounds.Right-365,bounds.Top+34);
+        f.Paint+=(o,e)=>{
+            var g=e.Graphics;var p=probes[selected];
+            Ink(g,titles[selected]+"    •    "+p.Health,11,7,HealthColor(p),14,true);
+            Ink(g,Delay(p)+"     "+ProbeStats.Percent(p.LiveLost,p.Recent.Data.Count)+" loss",166,7,ink,14,true);
+            Ink(g,"Down  "+values[0].Text+"      Up  "+values[1].Text,11,32,muted,14);
+            Ink(g,status.Text,11,56,mint,13,true);
+        };
+        f.DoubleClick+=delegate{f.Close();};
+        f.FormClosed+=delegate{mini=null;if(!exiting)Reveal();};
+        f.Show();Dark(f);Hide();
+    }
+}

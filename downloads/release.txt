@@ -1,9 +1,9 @@
-1.4.0.0
-e5618bd94913cc37bd6c7b6670d720491629e9d58d88dc8c27ac8672a48f980a
-NYOR 1.4.0
-• Live latency trends and warm-up-aware loss charts
-• Spike detection and local gaming session history
-• Floating game overlay and optional smart browser pacing
-• Reduced process scanning and stronger update recovery
+1.5.0.0
+1c53a11b87b97d6b808321bb94763c638b77be7d955aa9a10b8a6b48dcb6ba24
+NYOR 1.5.0
+• Live browser status and report age
+• Compare idle and downloading Cloudflare ping
+• Optional Adjust target with ping in Bandwidth
+• Automatic recovery as ping settles
 
-Use the complete ZIP for first installation and browser setup.
+Your current Brave or Chrome companion remains compatible.

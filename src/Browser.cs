@@ -11,7 +11,7 @@ static class Bridge {
     static string manifest=Path.Combine(dir,"host.json");
     static string[] keys={@"Software\Google\Chrome\NativeMessagingHosts\com.nyor.downloads",@"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.nyor.downloads"};
     public static void Register(bool enabled){
-        string host=Path.Combine(dir,"NYOR.Host.1.4.0.exe");
+        string host=Path.Combine(dir,"NYOR.Host.1.5.0.exe");
         if(enabled&&!File.Exists(host))File.Copy(Application.ExecutablePath,host);
         if(enabled)File.WriteAllText(manifest,"{\"name\":\"com.nyor.downloads\",\"description\":\"NYOR download counters\",\"path\":\""+host.Replace("\\","\\\\")+"\",\"type\":\"stdio\",\"allowed_origins\":[\""+Origin+"\"]}");
         foreach(string name in keys)using(var k=Registry.CurrentUser.CreateSubKey(name)){
@@ -55,42 +55,83 @@ partial class Dashboard {
     int targetRate;
     long lastBudget;
     double browserRate;
-    bool linked;
+    bool linked,online,downloading,pausedByUs;
+    readonly PingPacing pacing=new PingPacing();
+    CheckBox adapt;
+    Label comparisonText,limitText,helpText;
+    int BrowserTarget {get{return adapt.Checked&&smart.Checked&&protect.Checked?pacing.Target(targetRate):targetRate;}}
+    void ResetPacing(){
+        budget.Reset();pacing.Release();lastBudget=session.ElapsedMilliseconds;
+    }
+    void BrowserProbe(int ms){
+        if(!online)return;
+        pacing.Observe(ms,downloading,pausedByUs,activeGame!=null&&protect.Checked&&smart.Checked&&adapt.Checked);
+        ShowBrowser();
+    }
+    void ShowBrowser(){
+        if(comparisonText==null)return;
+        string idle=pacing.IdleCount==0?"—":pacing.Idle+" ms ("+pacing.IdleCount+")";
+        string load=pacing.BusyCount==0?"—":pacing.Busy+" ms ("+pacing.BusyCount+")";
+        comparisonText.Text=online?"Cloudflare median      Idle   "+idle+"       Downloading   "+load+"       "+
+            (pacing.IdleCount>=10&&pacing.BusyCount>=3?(pacing.Busy-pacing.Idle).ToString("+0;-0;0")+" ms":"Sampling…"):
+            "Waiting for a browser report before comparing latency";
+        string state=!linked?"Setup needed":!online?"No live companion":!protect.Checked?"Monitoring only":activeGame==null?"Ready for a game":
+            !smart.Checked?"Full pause requested":(budget.Holding?"Hold requested":"Flow")+"    /    "+BrowserTarget+" of "+targetRate+" Mbps";
+        limitText.Text=state;
+        limitText.ForeColor=online?mint:muted;
+        helpText.Text=!online?"Register once, then load the extension in Brave or Chrome. Reload it if reports stop.":
+            !protect.Checked?"Enable protection to control downloads when Gaming starts.":
+            !smart.Checked?"Full pause during Gaming. Normal resumes files paused by NYOR.":
+            !adapt.Checked?"Smart pacing uses short pauses to aim for your game profile’s average rate.":
+            pacing.IdleCount<10?"Collecting baseline. Leave browser downloads idle for 10 successful pings.":
+            "Three replies 25 ms above idle lower the target. Eight steady replies raise it again.";
+    }
     void SetupBrowser(Panel p){
         Caption(p,"Download activity",0,23);
-        Caption(p,"Live download rates for NYOR and connected browser profiles. Video streams and other apps are excluded.",46,14);
-        traffic=Caption(p,"NYOR       Idle",97,17);traffic.ForeColor=mint;
-        for(int i=0;i<2;i++)browsers[i]=Caption(p,"",139+i*42,17);
-        ReadBrowser();
-        Caption(p,"Browser protection",235,20);
+        Caption(p,"Managed files and browser downloads     /     Excludes video streams and other apps",40,14);
+        traffic=Caption(p,"NYOR       Idle",80,16);traffic.ForeColor=mint;
+        for(int i=0;i<2;i++)browsers[i]=Caption(p,"",116+i*35,16);
+        comparisonText=Caption(p,"",200,15);comparisonText.ForeColor=ink;
+        Caption(p,"Browser protection",256,20);
+        limitText=Caption(p,"",300,17);
         linked=File.Exists(Local("linked"));
-        protect=new CheckBox{Text="Protect gaming from browser downloads",Checked=linked&&File.Exists(Local("autoPause")),Enabled=linked};
-        protect.SetBounds(28,283,735,32);p.Controls.Add(protect);
+        protect=new CheckBox{Text="Protect during Gaming",Checked=linked&&File.Exists(Local("autoPause")),Enabled=linked};
+        protect.SetBounds(28,345,220,32);p.Controls.Add(protect);
         smart=new CheckBox{Text="Smart pacing",Checked=File.Exists(Local("pacing")),Enabled=protect.Checked};
-        smart.SetBounds(470,283,270,32);protect.Width=425;p.Controls.Add(smart);
+        smart.SetBounds(255,345,175,32);p.Controls.Add(smart);
+        adapt=new CheckBox{Text="Adjust target with ping",Checked=File.Exists(Local("adaptive")),Enabled=smart.Enabled&&smart.Checked};
+        adapt.SetBounds(440,345,310,32);p.Controls.Add(adapt);
+        helpText=Caption(p,"",385,14);
+        ReadBrowser();ShowBrowser();
+        adapt.CheckedChanged+=delegate{
+            ResetPacing();
+            try{if(adapt.Checked)File.WriteAllText(Local("adaptive"),"yes");else File.Delete(Local("adaptive"));PublishMode();}
+            catch(Exception e){Warn(e.Message);}
+        };
         smart.CheckedChanged+=delegate{
-            budget.Reset();
+            adapt.Enabled=smart.Enabled&&smart.Checked;ResetPacing();
             try{if(smart.Checked)File.WriteAllText(Local("pacing"),"yes");else File.Delete(Local("pacing"));PublishMode();}
             catch(Exception e){Warn(e.Message);}
         };
         protect.CheckedChanged+=delegate{
-            smart.Enabled=protect.Checked;budget.Reset();
+            smart.Enabled=protect.Checked;adapt.Enabled=smart.Enabled&&smart.Checked;ResetPacing();
             try{if(protect.Checked)File.WriteAllText(Local("autoPause"),"yes");else File.Delete(Local("autoPause"));PublishMode();}
             catch(Exception e){Warn(e.Message);}
         };
-        Caption(p,"1    Register NYOR for your Windows account. Keep NYOR.exe in this folder.",327);
-        Caption(p,"2    Open brave://extensions or chrome://extensions and turn on Developer mode.",358);
-        Caption(p,"3    Choose Load unpacked and select the extension folder in the extracted ZIP.",389);
+        ActionAt(p,"Reset samples",338,443,160,delegate{pacing.Clear();ResetPacing();PublishMode();});
+        ActionAt(p,"Setup help",513,443,138,delegate{
+            Warn("Register once, then open brave://extensions or chrome://extensions. Enable Developer mode and load the extracted extension folder. Keep your existing extension when upgrading. Turn protection off before removing it.");
+        });
         ActionAt(p,"Register",26,443,140,delegate{
-            try{Bridge.Register(true);File.WriteAllText(Local("linked"),"yes");linked=protect.Enabled=true;Warn("Registered. Load or reload the extension in your browser.");}catch(Exception e){Warn(e.Message);}
+            try{Bridge.Register(true);File.WriteAllText(Local("linked"),"yes");linked=protect.Enabled=true;ReadBrowser();ShowBrowser();Warn("Registered. Load or reload the extension in your browser.");}catch(Exception e){Warn(e.Message);}
         });
         ActionAt(p,"Disconnect",181,443,140,delegate{
-            try{protect.Checked=false;linked=protect.Enabled=false;File.Delete(Local("linked"));File.Delete(Local("protect"));Bridge.Register(false);}catch(Exception e){Warn(e.Message);}
+            try{protect.Checked=false;linked=protect.Enabled=false;File.Delete(Local("linked"));File.Delete(Local("protect"));Bridge.Register(false);ReadBrowser();ShowBrowser();}catch(Exception e){Warn(e.Message);}
         });
-        Caption(p,"Smart uses pause and resume to approximate the game limit across browsers. Off means full pause.",484,14);
+        Caption(p,"Counts in parentheses show successful probes per group, up to 60. Use resumable downloads for pacing.",484,14);
     }
     void PublishMode(){
-        if(smart!=null)smart.Text="Smart pacing"+(smart.Enabled&&targetRate>0?"   /   "+targetRate+" Mbps   "+(budget.Holding?"Hold":"Flow"):"");
+        ShowBrowser();
         if(!linked)return;
         try{
             var path=Local("protect");
@@ -99,16 +140,31 @@ partial class Dashboard {
         }catch(IOException){}catch(UnauthorizedAccessException){}
     }
     void ReadBrowser(){
+        bool wasOnline=online;
+        online=downloading=pausedByUs=false;
         browserRate=0;
         for(int i=0;i<2;i++){
             var app=i==0?"Brave":"Chrome";var path=Local(app+".rates");
-            string message="Waiting for companion";
-            try{if(Bridge.Fresh(path)){
-                var data=File.ReadAllLines(path);
-                if(Bridge.Valid(data))browserRate+=int.Parse(data[1])/1000.0;
-                if(Bridge.Valid(data))message=(int.Parse(data[1])/1000.0).ToString("0.00")+" Mbps       "+data[2]+" active       "+data[3]+" paused by NYOR";
-            }}catch(IOException){}catch(UnauthorizedAccessException){}
-            browsers[i].Text=app+"       "+message;
+            string message="Waiting for companion";bool fresh=false;
+            try{
+                if(linked&&Bridge.Fresh(path)){
+                    var data=File.ReadAllLines(path);
+                    if(Bridge.Valid(data)&&data[0]==app){
+                        int age=(int)Math.Abs((DateTime.UtcNow-File.GetLastWriteTimeUtc(path)).TotalSeconds);
+                        double speed=int.Parse(data[1])/1000.0;
+                        fresh=true;
+                        if(age<4){
+                            online=true;browserRate+=speed;
+                            downloading|=int.Parse(data[2])>0&&speed>0;
+                            pausedByUs|=int.Parse(data[3])>0||int.Parse(data[2])>0&&speed==0;
+                        }
+                        message=age>=4?"Delayed    /    "+age+" s since last report":
+                            "Connected    •    "+age+" s ago       "+speed.ToString("0.00")+" Mbps       "+data[2]+" active       "+data[3]+" paused by NYOR";
+                    }
+                }
+            }catch(IOException){}catch(UnauthorizedAccessException){}
+            browsers[i].Text=app+"       "+message;browsers[i].ForeColor=fresh?ink:muted;
         }
+        if(!online&&wasOnline){pacing.Clear();ResetPacing();}
     }
 }

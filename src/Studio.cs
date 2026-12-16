@@ -50,7 +50,7 @@ partial class Dashboard {
         }
         TextAt("WORKSPACE",19,55,124,23,muted,12,true);
         TextAt("DISPLAY",19,337,124,23,muted,12,true);
-        TextAt("v1.4.0",19,503,120,24,muted,13);
+        TextAt("v1.5.0",19,503,120,24,muted,13);
         try{
             Directory.CreateDirectory(Path.GetDirectoryName(config));
             if(File.Exists(Local("view.txt"))){
@@ -98,10 +98,10 @@ partial class Dashboard {
         Caption(p,"Latency and missed replies use Cloudflare probes. Game servers may differ.",476,14);
     }
     void TrackGame(int rate){
-        if(rate!=targetRate){budget.Reset();targetRate=rate;}
+        if(rate!=targetRate){ResetPacing();targetRate=rate;}
         string next=rate>0?(playing??"Manual"):null;
         if(next==activeGame)return;
-        gameClock.Stop();ShowStats();Archive();activeGame=next;budget.Reset();
+        gameClock.Stop();ShowStats();Archive();activeGame=next;ResetPacing();
         if(next!=null){began=DateTime.Now;peak=spikes=0;gameClock.Restart();attempts=misses=0;latency=0;ShowStats();}
         PublishMode();
     }
@@ -123,7 +123,7 @@ partial class Dashboard {
         previousBytes=bytes;meter.Restart();
         traffic.Text="NYOR       "+speed.ToString("0.00")+" Mbps       "+(job==null?"Idle":job.Paused?"Paused":"Downloading");
         ReadBrowser();
-        if(smart.Checked&&protect.Checked&&activeGame!=null)budget.Step(browserRate,targetRate,(session.ElapsedMilliseconds-lastBudget)/1000.0);
+        if(online&&smart.Checked&&protect.Checked&&activeGame!=null&&(downloading||pausedByUs))budget.Step(browserRate,BrowserTarget,(session.ElapsedMilliseconds-lastBudget)/1000.0);
         else budget.Reset();
         lastBudget=session.ElapsedMilliseconds;
         PublishMode();

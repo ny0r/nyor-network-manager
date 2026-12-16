@@ -14,6 +14,11 @@ class UiTests {
         for(int k=0;k<60;k++)probe.Invoke(f,new object[]{new int[]{0,k==10?-1:11,15}});
         foreach(string label in new[]{"Router","Google","Cloudflare"})pick[label].PerformClick();
         Application.DoEvents();
+        keys["Bandwidth"].PerformClick();
+        var panel=f.Controls.OfType<Panel>().Single(p=>p.Visible&&p.Controls.OfType<CheckBox>().Count()==3);
+        var adapt=panel.Controls.OfType<CheckBox>().Single(c=>c.Text=="Adjust target with ping");
+        if(adapt.Enabled)throw new Exception("Adaptive mode needs a connected setup");
+        panel.Controls.OfType<Button>().Single(b=>b.Text=="Reset samples").PerformClick();
         keys["Gaming and files"].PerformClick();
         if(monitor.Visible || !f.Controls.OfType<Label>().Any(l=>l.Text==ProbeStats.Percent(1,60)))throw new Exception("loss");
         keys["Gaming"].PerformClick();

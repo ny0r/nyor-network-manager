@@ -7,6 +7,23 @@ using System.Linq;
 class Tests {
     static void Check(bool valid,string name){if(!valid)throw new Exception(name);Console.WriteLine("OK   "+name);}
     static void Main(){
+        var adaptive=new PingPacing();
+        for(int i=0;i<10;i++)adaptive.Observe(i==0?90:12,false,false,false);
+        Check(adaptive.Idle==12,"Outlier-resistant idle baseline");
+        foreach(int ms in new[]{55,55,-1,60,60})adaptive.Observe(ms,true,false,true);
+        Check(adaptive.Target(20)==20&&adaptive.BusyCount==4,"Miss interrupts elevated samples");
+        adaptive.Observe(61,true,false,true);
+        Check(adaptive.Target(20)==15,"Three high samples reduce browser target");
+        for(int i=0;i<15;i++)adaptive.Observe(70,true,false,true);
+        Check(adaptive.Target(20)==5&&adaptive.Target(1)==1,"Adaptive floor");
+        for(int i=0;i<24;i++){
+            adaptive.Observe(12,true,false,true);adaptive.Observe(12,false,true,true);
+        }
+        Check(adaptive.Target(20)==20&&adaptive.IdleCount==10,"Recovery across pauses without baseline contamination");
+        for(int i=0;i<100;i++)adaptive.Observe(80,true,false,false);
+        Check(adaptive.BusyCount==60&&adaptive.Target(20)==20,"Bounded samples with adaptation off");
+        adaptive.Clear();
+        Check(adaptive.IdleCount==0&&adaptive.BusyCount==0,"Reset both windows");
         var pacing=new BrowserBudget();
         Check(!pacing.Step(10,20,2),"Slow transfer remains active");
         Check(pacing.Step(60,20,2)&&pacing.Step(0,20,2),"Above budget enters hold");

@@ -24,7 +24,7 @@ partial class Dashboard {
     }
     void SetupUpdates(Panel p){
         Caption(p,"Software updates",0,23);
-        updateStatus=Caption(p,"NYOR 1.4.0     •     Ready to check GitHub",50);updateStatus.ForeColor=mint;
+        updateStatus=Caption(p,"NYOR 1.5.0     •     Ready to check GitHub",50);updateStatus.ForeColor=mint;
         var auto=new CheckBox{Checked=!File.Exists(Local("manual")),Text="Check GitHub at launch and every six hours"};
         auto.SetBounds(28,94,630,31);p.Controls.Add(auto);
         auto.CheckedChanged+=delegate{
@@ -34,7 +34,7 @@ partial class Dashboard {
         install=ActionAt(p,"Install and reopen",178,144,186,Install);install.Enabled=false;
         percent=new ProgressBar();percent.SetBounds(28,202,p.Width-56,8);p.Controls.Add(percent);
         Caption(p,"Release notes",228,20);
-        notes=new TextBox{Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,BackColor=card,ForeColor=ink,BorderStyle=BorderStyle.None,Text="1.4.0\r\n\r\nLive trends and spike detection\r\nGame overlay and local session history\r\nOptional Smart pacing for Brave and Chrome\r\nInstaller health checks and recovery"};
+        notes=new TextBox{Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,BackColor=card,ForeColor=ink,BorderStyle=BorderStyle.None,Text="1.5.0\r\n\r\nBrowser connection status and report age\r\nIdle and downloading latency comparison\r\nOptional ping-based browser pacing\r\nCompatible with your current companion"};
         notes.SetBounds(28,280,p.Width-56,p.Height-308);p.Controls.Add(notes);
         percent.Anchor=notes.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
         notes.Anchor|=AnchorStyles.Bottom;
@@ -72,7 +72,7 @@ partial class Dashboard {
                 nextVersion=v;digest=lines[1].ToLowerInvariant();install.Enabled=true;
                 updateStatus.Text="NYOR "+v+" is available";nav[4].Text="Updates  •";
                 tray.ShowBalloonTip(5000,"NYOR",updateStatus.Text,ToolTipIcon.Info);
-            }else updateStatus.Text="Up to date     •     NYOR 1.4.0";
+            }else updateStatus.Text="Up to date     •     NYOR 1.5.0";
         }catch(Exception e){if(!exiting)updateStatus.Text="Check failed. "+e.Message;}
         finally{if(!exiting)check.Enabled=true;}
     }

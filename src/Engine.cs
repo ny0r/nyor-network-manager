@@ -199,3 +199,36 @@ public class BrowserBudget {
         return Holding;
     }
 }
+
+// Cloudflare replies classified by observed browser activity. Never infer game loss.
+public sealed class PingPacing {
+    readonly List<int> idle=new List<int>(),busy=new List<int>();
+    int elevated,stable,percent=100;
+    public int Percent {get{return percent;}}
+    public int IdleCount {get{return idle.Count;}}
+    public int BusyCount {get{return busy.Count;}}
+    static int Median(List<int> samples){
+        if(samples.Count==0)return -1;
+        var sorted=samples.OrderBy(x=>x).ToArray();
+        return (sorted[(sorted.Length-1)/2]+sorted[sorted.Length/2])/2;
+    }
+    public int Idle {get{return Median(idle);}}
+    public int Busy {get{return Median(busy);}}
+    public int Target(int rate){return rate<=0?0:Math.Max(1,rate*percent/100);}
+    public void Release(){percent=100;elevated=stable=0;}
+    public void Clear(){idle.Clear();busy.Clear();Release();}
+    public void Observe(int ms,bool downloading,bool paused,bool adapt){
+        if(!adapt)Release();
+        if(ms<0){elevated=stable=0;return;}
+        if(!downloading&&paused)return;
+        var samples=downloading?busy:idle;
+        samples.Add(ms);if(samples.Count>60)samples.RemoveAt(0);
+        if(!downloading){Release();return;}
+        if(!adapt||idle.Count<10)return;
+        int difference=ms-Idle;
+        elevated=difference>=25?elevated+1:0;
+        stable=difference<=10?stable+1:0;
+        if(elevated>=3){percent=Math.Max(25,percent-25);elevated=0;}
+        if(stable>=8){percent=Math.Min(100,percent+25);stable=0;}
+    }
+}

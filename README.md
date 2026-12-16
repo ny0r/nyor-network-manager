@@ -1,8 +1,8 @@
-# NYOR Network Manager 1.4.0
+# NYOR Network Manager 1.5.0
 
 A portable Windows 11 desktop monitor for comparing router and internet latency during a game.
 
-[Download the Windows ZIP](https://github.com/ny0r/nyor-network-manager/raw/main/downloads/NYOR-Network-Manager-v1.4.0.zip) · [SHA-256](downloads/SHA256.txt)
+[Download the Windows ZIP](https://github.com/ny0r/nyor-network-manager/raw/main/downloads/NYOR-Network-Manager-v1.5.0.zip) · [SHA-256](downloads/SHA256.txt)
 
 ![Network health dashboard with simulated probe data](preview.png)
 
@@ -45,3 +45,11 @@ Run src/build.cmd on Windows x64 with .NET Framework 4.8 in a clean test account
 - History retains the last 100 completed sessions of at least one second locally. Clear history removes the stored rows. Process matching now scans every two seconds.
 - With browser protection enabled, full pause remains the default. Optional Smart pacing uses the current game limit as a combined average target for connected browsers. It alternates pauses and resumes based on observed throughput. Expect bursts, sampling delay and overshoot, especially with short downloads. Only use it with resumable downloads. NYOR direct transfers have their own separate rate limit. Switch to Normal to release controls.
 - Future updates check free space, retry locked files, check the new window and restore the previous executable on an early crash. If launch remains unconfirmed, the installer displays the backup location for manual recovery.
+
+## Version 1.5.0
+
+Use Normal → Updates → Check now → Install and reopen from 1.4.0. Your existing companion is compatible.
+
+Bandwidth shows the age of each browser report. Reports four seconds old stop contributing to pacing. A stale connection clears the comparison when no fresh browser remains. The latest 60 successful Cloudflare pings in each group are summarized by their median. Idle means no observed downloads in connected browsers. Other apps, devices and streaming can still affect ping. The comparison shows association, not causality or game-server latency. Use Reset samples after switching connections.
+
+For resumable downloads, enable Protect during Gaming, Smart pacing and optionally Adjust target with ping. Collect 10 idle replies before testing. Three active replies at least 25 ms above the idle median reduce the browser target by 25 percentage points. Eight active replies within 10 ms above baseline or lower restore one step. Paused intervals are skipped. Misses interrupt streaks. The minimum is 25% of the profile rate rounded down, at least 1 Mbps. Normal releases the limit. Managed downloads retain their own profile rate. Short pauses and bursts are expected.

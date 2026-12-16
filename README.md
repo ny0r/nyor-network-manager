@@ -1,18 +1,24 @@
-# NYOR Network Manager 1.2
+# NYOR Network Manager 1.2.1
 
 A portable Windows 11 desktop monitor for comparing router and internet latency during a game.
 
-[Download the Windows ZIP](https://github.com/ny0r/nyor-network-manager/raw/main/downloads/NYOR-Network-Manager-v1.2.zip) · [SHA-256](downloads/SHA256.txt)
+[Download the Windows ZIP](https://github.com/ny0r/nyor-network-manager/raw/main/downloads/NYOR-Network-Manager-v1.2.1.zip) · [SHA-256](downloads/SHA256.txt)
 
 ![Network health dashboard with simulated probe data](preview.png)
 
 *Preview uses simulated data. The counters in your session start at zero.*
 
-## Upgrade from 1.1
+## Upgrade from 1.1 or 1.2
 
 1. Finish any active download. Right-click the NYOR tray icon and choose **Exit**.
 2. Extract the ZIP and replace **NYOR.exe** in the old folder. Keep a backup of the previous version. Use the same path if you enabled startup at sign-in.
 3. Open the new executable as a standard user. Game names, speed limit, timeout and notification preferences carry over. The build is unsigned. Keep Windows security protections enabled.
+
+## 1.2.1 startup repair
+
+The 1.2 ZIP crashed on Windows loading the comparison counter. This build uses a fixed 60-round buffer and Microsoft .NET Framework reference assemblies. Opening NYOR again brings the running 1.2.1 instance back from the tray. A managed startup exception now displays a message and attempts to write a local log at `%LOCALAPPDATA%\NYOR\startup.log`. Keep logs private.
+
+[Windows launch checks](https://github.com/ny0r/nyor-network-manager/actions/workflows/windows.yml) verify both checksums, start the packaged executable, check for a responsive dashboard, exercise a second launch, and rebuild and test the source.
 
 ## What changed
 
@@ -32,4 +38,4 @@ Auto uses the configured process names, including LDPlayer. Gaming forces the ch
 
 NYOR sends ICMP probes to your gateway, 1.1.1.1 and 8.8.8.8 about once per second, including while minimized. Timeout defaults to 850 ms. Game detection reads process names locally. No telemetry. Settings live under %LOCALAPPDATA%\NYOR. Optional startup uses the current user's Run key. Managed downloads contact the supplied URL and HTTPS redirects.
 
-Run **src/build.cmd** on Windows 11 x64 with .NET Framework 4.8 and an interactive desktop. It builds NYOR.exe and runs the engine and UI checks. Use a clean test profile for default-value tests. The packaged build was compiled and tested under Mono on Linux. Native Windows title bar, tray, startup, real-network probes and end-to-end downloads still need Windows verification.
+Run **src/build.cmd** on Windows 11 x64 with .NET Framework 4.8 and an interactive desktop. It builds NYOR.exe and runs the engine and UI checks. Use a clean test profile for default-value tests. The packaged build uses the Microsoft .NET Framework 4.8 reference assemblies. The workflow tests launch on Windows Server. Check appearance, tray integration, live probes and downloads on your Windows 11 PC.

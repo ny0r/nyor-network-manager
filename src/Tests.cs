@@ -14,6 +14,10 @@ class Tests {
         Check(rounds.Both==1 && rounds.Count==4,"Same-round misses exclude router failures and local errors");
         for(int k=0;k<57;k++)rounds.Add(new[]{0,10,10});
         Check(rounds.Count==60 && rounds.Both==0,"Matched rounds expire");
+        for(int i=0;i<121;i++)rounds.Add(new[]{0,-1,-1});
+        Check(rounds.Count==60 && rounds.Both==60,"Overlapping misses across multiple wraps");
+        for(int i=0;i<60;i++)rounds.Add(new[]{0,11,12});
+        Check(rounds.Both==0 && rounds.Count==60,"Recovery after full window");
         var stats=new ProbeStats();
         Check(!stats.Add(0,-2) && stats.Sent==0 && stats.Errors==1,"Local errors excluded");
         stats.Add(1000,-1);

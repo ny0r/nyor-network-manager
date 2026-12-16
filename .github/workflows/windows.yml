@@ -12,7 +12,8 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $zip = Get-ChildItem downloads/*.zip | Sort-Object Name | Select-Object -Last 1
+          $zip = Get-Item (Join-Path downloads ((Get-Content downloads/SHA256.txt) -split '\s+')[-1])
+          if ((Get-FileHash $zip.FullName).Hash -ne ((Get-Content downloads/SHA256.txt) -split ' ')[0]) { throw 'ZIP checksum mismatch' }
           Expand-Archive $zip.FullName -DestinationPath package
           $exe = Resolve-Path package/NYOR.exe
           if ((Get-FileHash $exe).Hash -ne ((Get-Content package/SHA256.txt) -split ' ')[0]) { throw 'Invalid checksum' }
@@ -26,6 +27,10 @@ jobs:
               throw "Unexpected launch state $($p.MainWindowTitle) $($p.ExitCode)"
             }
             Write-Output $p.MainWindowTitle
+            $second = Start-Process $exe -PassThru
+            if (!$second.WaitForExit(5000) -or $second.ExitCode -ne 0) { throw 'Second launch failed' }
+            $p.Refresh()
+            if ($p.HasExited -or !$p.Responding) { throw 'First instance failed' }
           } finally { if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() } }
       - name: Build and test with .NET Framework
         if: always()

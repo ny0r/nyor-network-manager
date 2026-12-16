@@ -1,4 +1,4 @@
-NYOR 1.2  |  Windows 11
+NYOR 1.2.1  |  Windows 11
 Humanon una ang download, dayon right-click sa NYOR tray icon ug pilia ang Exit.
 I-extract ang ZIP ug ilisi ang NYOR.exe sa daang folder. I-backup ang daang EXE.
 Magpabilin ang saved settings. Dili kinahanglan ang administrator.

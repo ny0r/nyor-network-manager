@@ -151,14 +151,17 @@ public class ProbeStats {
 
 // Only compare probes launched in the same round. A local error is not a miss.
 public class Comparison {
-    readonly Queue<bool> rounds=new Queue<bool>();
-    public int Count {get{return rounds.Count;}}
+    readonly bool[] rounds=new bool[60];
+    int next;
+    public int Count {get;private set;}
     public int Both {get;private set;}
     public void Add(int[] ms){
         if(ms.Length!=3 || ms.Any(n=>n< -1))return;
         bool match=ms[0]>=0 && ms[1]==-1 && ms[2]==-1;
-        rounds.Enqueue(match);
+        if(rounds[next])Both--;
+        rounds[next]=match;
+        next=(next+1)%rounds.Length;
+        if(Count<rounds.Length)Count++;
         if(match)Both++;
-        if(rounds.Count>60 && rounds.Dequeue())Both--;
     }
 }

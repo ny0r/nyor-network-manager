@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 using Microsoft.Win32;
 using System.Reflection;
 [assembly:AssemblyTitle("NYOR Network Manager")]
-[assembly:AssemblyVersion("1.2.0.0")]
+[assembly:AssemblyVersion("1.2.1.0")]
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 partial class Dashboard:Form {
     static Color mint=Color.FromArgb(103,242,201),lilac=Color.FromArgb(184,166,255),
@@ -96,7 +96,7 @@ partial class Dashboard:Form {
     }
     void Warn(string msg){MessageBox.Show(this,msg,"NYOR",MessageBoxButtons.OK,MessageBoxIcon.Information);}
     public Dashboard(bool hidden){
-        Text="NYOR  •  Network Manager  1.2";
+        Text="NYOR  •  Network Manager  1.2.1";
         BackColor=Color.Black; ForeColor=Color.White;Font=Face(14);
         AutoScaleMode=AutoScaleMode.None;DoubleBuffered=true;
         FormBorderStyle=FormBorderStyle.Sizable;MaximizeBox=true;
@@ -290,13 +290,42 @@ partial class Dashboard:Form {
             }
         }
     }
+    static void StartupError(Exception e){
+        string detail=e.GetType().Name+" — "+e.Message;
+        try{
+            string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"NYOR");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir,"startup.log"),DateTime.Now.ToString("s")+"   NYOR 1.2.1\r\n"+e.ToString());
+            detail+="\r\n\r\nDetails saved in %LOCALAPPDATA%\\NYOR\\startup.log";
+        }catch{}
+        MessageBox.Show(detail,"NYOR 1.2.1 could not start",MessageBoxButtons.OK,MessageBoxIcon.Error);
+    }
     [STAThread] static void Main(string[] args){
+        try{Launch(args);}catch(Exception ex){StartupError(ex);Environment.ExitCode=1;}
+    }
+    static void Launch(string[] args){
         bool first;
         using(var mutex=new System.Threading.Mutex(true,"Local\\NYOR.NetworkManager.1",out first)){
-            if(!first){MessageBox.Show("NYOR is running. Double-click its tray icon.","NYOR");return;}
+            bool windows=Environment.OSVersion.Platform==PlatformID.Win32NT;
+            const string signal="Local\\NYOR.NetworkManager.Show";
+            if(!first){
+                if(args.Contains("--tray"))return;
+                if(windows)try{
+                    using(var ev=System.Threading.EventWaitHandle.OpenExisting(signal)){ev.Set();return;}
+                }catch(System.Threading.WaitHandleCannotBeOpenedException){}
+                MessageBox.Show("An earlier NYOR is running. Right-click its tray icon and choose Exit before opening 1.2.1.","NYOR");return;
+            }
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
             System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
-            Application.Run(new Dashboard(args.Contains("--tray")));
+            using(var ev=windows?new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.AutoReset,signal):null)
+            using(var dashboard=new Dashboard(args.Contains("--tray")))
+            using(var wake=new Timer{Interval=500}){
+                if(ev!=null){
+                    wake.Tick+=delegate{if(!dashboard.exiting && ev.WaitOne(0))dashboard.Reveal();};
+                    wake.Start();
+                }
+                Application.Run(dashboard);
+            }
         }
     }
 }

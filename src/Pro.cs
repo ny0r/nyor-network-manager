@@ -47,6 +47,10 @@ partial class Dashboard {
     void Change(string key,int val){
         options[key]=val;Persist();
         if(!ready)return;
+        if(key=="missHold")guard.Reset();
+        if(key=="level")ResetPacing();
+        if(key=="shortcut")Rebind();
+        if(key=="schedule"||key=="from"||key=="to"||key=="scheduleRate")ApplyMode();
         if(key=="flat"||key=="custom"||key=="clean"){gradients=!On("flat");ApplyTheme();}
         if(key=="rise"||key=="browser"){pacing.Threshold=Get("rise",25);ResetPacing();PublishMode();}
         if(key=="auto"&&activeGame!=null){
@@ -58,12 +62,14 @@ partial class Dashboard {
     void Flag(Panel p,string key,string title,int x,int y,int width=225){
         var c=new CheckBox{Text=title,Checked=On(key),FlatStyle=FlatStyle.Flat,ForeColor=ink};
         c.SetBounds(x,y,width,30);p.Controls.Add(c);
+        index.Add(new Setting{Title=title,Key=key,View=c,Default=0});
         c.CheckedChanged+=delegate{Change(key,c.Checked?1:0);};
     }
     void Number(Panel p,string key,string title,int x,int y,int min,int max,int def){
         var l=TextAt(title,x,y,224,22,muted,13);p.Controls.Add(l);
         var n=new NumericUpDown{Minimum=min,Maximum=max,Value=Math.Max(min,Math.Min(max,Get(key,def))),BackColor=field,ForeColor=ink,Font=Face(16)};
         n.SetBounds(x,y+26,140,28);p.Controls.Add(n);options[key]=(int)n.Value;
+        index.Add(new Setting{Title=title,Key=key,View=n,Default=def});
         n.ValueChanged+=delegate{Change(key,(int)n.Value);};
     }
     void SetupPro(){
@@ -77,11 +83,11 @@ partial class Dashboard {
         Caption(p,"Appearance & overlay",0,23);
         for(int i=0;i<colors.Length;i++){
             int k=i;
-            var sw=ActionAt(p,"",27+47*i,54,39,delegate{
+            var sw=ActionAt(p,"",27+35*(i%16),38+31*(i/16),33,delegate{
                 theme=k;options.Remove("custom");Persist();ApplyTheme();
                 try{SafeWrite(uiFile,new[]{theme.ToString()});}catch(Exception ex){Warn(ex.Message);}
             });
-            sw.AccessibleName="Theme "+(k+1);sw.BackColor=colors[i];
+            sw.Height=29;sw.AccessibleName="Theme "+(k+1);sw.BackColor=colors[i];
         }
         ActionAt(p,"Custom color",606,54,158,delegate{
             using(var dlg=new ColorDialog{FullOpen=true,Color=mint})if(dlg.ShowDialog()==DialogResult.OK){
@@ -92,7 +98,7 @@ partial class Dashboard {
         Flag(p,"flat","Flat AMOLED",28,106);
         Flag(p,"clean","Hide mini trends",267,106);
         Flag(p,"noMotion","Reduce motion",512,106);
-        Caption(p,"Overlay     /     Ctrl + Shift + F9",151,19);
+        Caption(p,"Overlay     /     Shortcut in Settings",151,19);
         Number(p,"opacity","Opacity (%)",28,205,30,100,91);
         Number(p,"font","Text size",267,205,12,24,16);
         Number(p,"width","Width (px)",512,205,320,800,390);
@@ -135,7 +141,7 @@ partial class Dashboard {
         ready=true;pacing.Threshold=Get("rise",25);ApplyTheme();
         Shown+=delegate{
             if(Environment.OSVersion.Platform==PlatformID.Win32NT){
-                hotkey=RegisterHotKey(Handle,164,0x4006,0x78);
+                hotkey=RegisterHotKey(Handle,164,0x4006,111+Get("shortcut",9));
                 if(!hotkey)lastNote="Overlay shortcut unavailable. Use Overlay in the sidebar.";
             }
         };
@@ -183,6 +189,7 @@ partial class Dashboard {
     void StyleOverlay(){
         var f=overlay;int size=Get("font",16);
         f.ClientSize=new Size(Math.Max(Get("width",390),size*21),size*(On("speed")?5:4)+10);
+        SizeNextOverlay(f,size);
         f.Opacity=Get("opacity",91)/100.0;
         if(Environment.OSVersion.Platform==PlatformID.Win32NT){
             int flags=GetWindowLong(f.Handle,-20);
@@ -203,6 +210,7 @@ partial class Dashboard {
             var g=e.Graphics;var p=probes[selected];int n=Get("font",16);
             Color c=p.Last>=Get("ping",80)?red:p.Spike?amber:HealthColor(p);
             Tile(g,new Rectangle(1,1,f.ClientSize.Width-3,f.ClientSize.Height-3),card,c);
+            if(PaintNextOverlay(g,f,p,n,c))return;
             Ink(g,titles[selected]+"    "+Delay(p)+(On("noLoss")?"":"     "+p.LivePercent+" loss"),12,6,c,n,true);
             Ink(g,(activeGame==null?"NORMAL":"GAMING")+"    /    "+p.Health+(On("noJitter")?"":"    /    "+(p.Recent.Jitter<0?"—":p.Recent.Jitter.ToString("0.0"))+" ms jitter"),12,2*n+3,ink,n-2);
             if(On("speed"))Ink(g,"↓ "+values[0].Text+"      ↑ "+values[1].Text,12,3*n+7,mint,n-2);

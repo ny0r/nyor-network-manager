@@ -23,6 +23,23 @@ class UiTests {
         keys["Appearance"].PerformClick();
         var appearance=f.Controls.OfType<Panel>().First(p=>p.Controls.OfType<CheckBox>().Any(c=>c.Text=="Click through"));
         foreach(var c in appearance.Controls.OfType<CheckBox>()){c.Checked=true;c.Checked=false;}
+        keys["Settings"].PerformClick();
+        var settings=f.Controls.OfType<Panel>().Single(p=>p.Visible&&p.Controls.OfType<TextBox>().Any());
+        var search=settings.Controls.OfType<TextBox>().Single();
+        search.Text="opacity";
+        if(settings.Controls.OfType<ListBox>().Single().Items.Count!=1)throw new Exception("settings search");
+        search.Text="";
+        var layout=settings.Controls.OfType<NumericUpDown>().Single(c=>c.Maximum==2);
+        for(int j=0;j<3;j++){
+            layout.Value=j;keys["Overlay"].PerformClick();Application.DoEvents();keys["Overlay"].PerformClick();
+        }
+        layout.Value=0;
+        keys["‹"].PerformClick();keys["‹"].PerformClick();
+        string csv=System.IO.Path.GetTempFileName();
+        try{
+            System.IO.File.WriteAllText(csv,"Application,MsBetweenPresents\napp,20\napp,20\napp,20\n");
+            if(Dashboard.Fps(csv)!="50")throw new Exception("FPS timing");
+        }finally{System.IO.File.Delete(csv);}
         keys["Bandwidth"].PerformClick();
         var panel=f.Controls.OfType<Panel>().Single(p=>p.Visible&&p.Controls.OfType<CheckBox>().Count()==3);
         var adapt=panel.Controls.OfType<CheckBox>().Single(c=>c.Text=="Adjust target with ping");
@@ -50,7 +67,7 @@ class UiTests {
         input.Text=System.Diagnostics.Process.GetCurrentProcess().ProcessName;
         if(!f.Controls.OfType<Label>().Any(l=>l.Text.Contains("20 Mbps limit")))throw new Exception("auto");
         keys["Profiles"].PerformClick();
-        var profiles=f.Controls.OfType<Panel>().Single(p=>p.Controls.OfType<ComboBox>().Any());
+        var profiles=f.Controls.OfType<Panel>().Single(p=>p.Controls.OfType<ComboBox>().Count()==1);
         profiles.Controls.OfType<ComboBox>().Single().Text=input.Text;
         profiles.Controls.OfType<NumericUpDown>().Single().Value=7;
         profiles.Controls.OfType<Button>().Single(b=>b.Text=="Save profile").PerformClick();
@@ -72,6 +89,21 @@ class UiTests {
         if(f.Visible||Application.OpenForms.Count<2)throw new Exception("mini");
         Application.OpenForms.Cast<Form>().First(t=>t!=f).Close();
         if(!f.Visible)throw new Exception("restore from mini");
+        Action stress=delegate{
+            for(int j=0;j<10;j++){
+                foreach(string page in new[]{"Automation","Analytics","Diagnostics","Tools","Settings","Overview"})keys[page].PerformClick();
+                keys["Overlay"].PerformClick();keys["Overlay"].PerformClick();
+            }
+            Application.DoEvents();GC.Collect();GC.WaitForPendingFinalizers();GC.Collect();
+        };
+        stress();
+        long initial=GC.GetTotalMemory(true);
+        int handles=System.Diagnostics.Process.GetCurrentProcess().HandleCount;
+        stress();
+        long growth=GC.GetTotalMemory(true)-initial;
+        int delta=System.Diagnostics.Process.GetCurrentProcess().HandleCount-handles;
+        Console.WriteLine("Stress memory delta "+growth+" bytes, handle delta "+delta);
+        if(growth>8000000||delta>100||Application.OpenForms.Count!=1)throw new Exception("Window resource growth");
         keys["Exit"].PerformClick();
         Console.WriteLine("OK   UI modes, current process trigger, restoration, exit");
     }

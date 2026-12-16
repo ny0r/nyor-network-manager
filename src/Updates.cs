@@ -24,7 +24,7 @@ partial class Dashboard {
     }
     void SetupUpdates(Panel p){
         Caption(p,"Software updates",0,23);
-        updateStatus=Caption(p,"NYOR 1.6.0     •     Ready to check GitHub",50);updateStatus.ForeColor=mint;
+        updateStatus=Caption(p,"NYOR 1.7.0     •     Ready to check GitHub",50);updateStatus.ForeColor=mint;
         var auto=new CheckBox{Checked=!File.Exists(Local("manual")),Text="Check GitHub at launch and every six hours"};
         auto.SetBounds(28,94,630,31);p.Controls.Add(auto);
         auto.CheckedChanged+=delegate{
@@ -34,7 +34,7 @@ partial class Dashboard {
         install=ActionAt(p,"Install and reopen",178,144,186,Install);install.Enabled=false;
         percent=new ProgressBar();percent.SetBounds(28,202,p.Width-56,8);p.Controls.Add(percent);
         Caption(p,"Release notes",228,20);
-        notes=new TextBox{Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,BackColor=card,ForeColor=ink,BorderStyle=BorderStyle.None,Text="1.6.0\r\n\r\nProfessional Gaming Edition\r\nDiagnostics, connection timeline and guided load test\r\nCustom overlay, alerts, themes, analytics and CSV export\r\nCompatible with your current companion"};
+        notes=new TextBox{Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,BackColor=card,ForeColor=ink,BorderStyle=BorderStyle.None,Text="1.7.0\r\n\r\nIntelligent Network Optimization Edition\r\nDashboard widgets and game automation\r\nNetwork tools, daily traffic, overlay layouts and settings search\r\nCompatible with your current companion"};
         notes.SetBounds(28,280,p.Width-56,p.Height-308);p.Controls.Add(notes);
         percent.Anchor=notes.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
         notes.Anchor|=AnchorStyles.Bottom;
@@ -72,7 +72,7 @@ partial class Dashboard {
                 nextVersion=v;digest=lines[1].ToLowerInvariant();install.Enabled=true;
                 updateStatus.Text="NYOR "+v+" is available";nav[4].Text="Updates  •";
                 if(!On("quiet"))tray.ShowBalloonTip(5000,"NYOR",updateStatus.Text,ToolTipIcon.Info);
-            }else updateStatus.Text="Up to date     •     NYOR 1.6.0";
+            }else updateStatus.Text="Up to date     •     NYOR 1.7.0";
         }catch(Exception e){if(!exiting)updateStatus.Text="Check failed. "+e.Message;}
         finally{if(!exiting)check.Enabled=true;}
     }
@@ -98,6 +98,7 @@ partial class Dashboard {
             if(activeGame!=null||job!=null)throw new IOException("Activity detected. Retry when idle.");
             percent.Value=100;
             File.Copy(Application.ExecutablePath,helper);
+            if(Hash(helper)!=Hash(Application.ExecutablePath))throw new IOException("Installer copy verification failed.");
             Process.Start(new ProcessStartInfo(helper,"--finish-update "+Process.GetCurrentProcess().Id+" "+digest){UseShellExecute=false});
             installing=false;Quit();
         }catch(Exception e){
@@ -130,7 +131,11 @@ partial class Dashboard {
                 throw new IOException("No startup window.");
             }
         }catch{
-            File.Replace(backup,target,null);Process.Start(target);
+            for(int retry=0;;retry++){
+                try{File.Replace(backup,target,null);break;}
+                catch(IOException){if(retry>=5||!File.Exists(backup))throw;System.Threading.Thread.Sleep(400);}
+            }
+            Process.Start(target);
             MessageBox.Show("The update could not open. The previous version was restored.","NYOR recovery");
         }
         return true;

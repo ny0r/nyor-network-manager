@@ -1,12 +1,24 @@
-# NYOR Network Manager 1.6.0
+# NYOR Network Manager 1.7.0
 
 A portable Windows 11 desktop monitor for comparing router and internet latency during a game.
 
-[Download the Windows ZIP](https://github.com/ny0r/nyor-network-manager/raw/main/downloads/NYOR-Network-Manager-v1.6.0.zip) · [SHA-256](downloads/SHA256.txt)
+[Download the Windows ZIP](https://github.com/ny0r/nyor-network-manager/raw/main/downloads/NYOR-Network-Manager-v1.7.0.zip) · [SHA-256](downloads/SHA256.txt)
 
 ![Network health dashboard with simulated probe data](preview.png)
 
-*Earlier dashboard preview with simulated data. The 1.6 sidebar includes additional pages.*
+*Earlier dashboard preview with simulated data. The current sidebar includes additional pages.*
+
+## 1.7.0 — Intelligent Network Optimization Edition
+
+Use Normal → Updates → Check now → Install and reopen from 1.6.0. Keep the existing browser companion. Back up settings in Alerts before changing profiles. Schedules, automatic compact view, hardware sampling and repeated-miss pauses start off.
+
+- **Overview** shows a Cloudflare score ring, a readiness estimate and PC traffic. Use the arrow in the header to collapse navigation. The traffic sparkline appears on wider windows. Appearance includes 32 color swatches. Search Settings for hide, motion or trends to customize the dashboard.
+- **Automation** uses 0 for Aggressive, 1 for Balanced and 2 for Relaxed. With Smart pacing and Adjust target with ping enabled, these apply half (minimum 5 ms), the original, or twice the Alerts sensitivity. Repeated misses can request an eight-second browser pause after three consecutive paired misses with router replies, with a 30-second cooldown. Actual timing depends on the companion. Normal releases controls. These are probe signals, not a measurement of a game server.
+- **Rules** use saved process profiles. Choose the process, protection level and browser Mbps, then Save rule. A zero target follows the managed limit. Schedule is local time, start inclusive, end exclusive, supports overnight, and uses Auto only. Equal hours disable it. A detected game takes priority. Scheduled time is recorded under Schedule. The scheduled rate is the NYOR cap. Set Browser Mbps to zero in Alerts if the browser should follow that cap. Optional automatic compact view opens when a visible dashboard enters Gaming. Session summaries and background warnings require Tray alerts.
+- **Tools** shows recent miss counts and streaks, connection guidance and daily adapter totals while NYOR runs. Totals are saved about once a minute and at clean exit. Multiple adapters can count the same bytes. Gaming shows the last 60 PC speed samples. Diagnostics ranks tracked downloads only. Resource Monitor covers other Windows apps. Background traffic warnings are estimates. Benchmark DNS manually sends three standard UDP queries for example.com to each of 1.1.1.1 and 8.8.8.8. It does not change DNS. Save report exports a local text summary.
+- **Overlay** uses 0 Classic, 1 Bar and 2 Full in Settings. Bar and Full graph ping. Full can sample Windows CPU, available RAM and estimated 3D utilization (up to 48 engine counters) every four seconds. Missing counters show a dash. FPS source accepts a live, simple single-game PresentMon CSV with FrameTime or MsBetweenPresents in milliseconds. The estimate uses up to 120 complete recent rows. Select a file again after restart. NYOR does not install a capture driver. Use windowed or borderless games.
+- **Settings** lets you search, jump to and reset individual options. Choose Ctrl + Shift + F1 through F12 for the overlay. Import and export cover the listed numeric and toggle preferences. Use Alerts for full local settings backup including profiles. Updates displays the changelog. The updater verifies the copied helper and retries temporary file locks during recovery.
+- **Testing** includes schedule boundaries, paired probe failures, automatic recovery, simulated browser controls, synthetic FPS timing, page and overlay cycling, a short memory and handle growth check, and a Windows upgrade from the packaged 1.6.0. Hardware performance and internet quality depend on your PC and network.
 
 ## 1.6.0 — Professional Gaming Edition
 

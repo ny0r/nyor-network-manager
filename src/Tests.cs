@@ -7,6 +7,17 @@ using System.Linq;
 class Tests {
     static void Check(bool valid,string name){if(!valid)throw new Exception(name);Console.WriteLine("OK   "+name);}
     static void Main(){
+        Check(Guard.Scheduled(23,20,3)&&Guard.Scheduled(1,20,3)&&!Guard.Scheduled(3,20,3),"Overnight schedule boundaries");
+        Check(!Guard.Scheduled(5,5,5)&&Guard.Scheduled(19,19,23)&&!Guard.Scheduled(23,19,23),"Same-day schedule boundaries");
+        var guard=new Guard();
+        for(int tickIndex=0;tickIndex<4;tickIndex++)guard.Check(new[]{-1,-1,-1},tickIndex,true);
+        Check(!guard.Hold(5),"Exclude local router misses from download protection");
+        for(int tickIndex=1;tickIndex<=3;tickIndex++)guard.Check(new[]{1,-1,-1},tickIndex*1000,true);
+        Check(guard.Hold(10999)&&!guard.Hold(11000),"Eight second temporary pause");
+        for(int tickIndex=12;tickIndex<=16;tickIndex++)guard.Check(new[]{1,-1,-1},tickIndex*1000,true);
+        Check(!guard.Hold(17000),"No repeated pause during cooldown");
+        guard.Check(new[]{1,-1,-1},35000,true);guard.Check(new[]{1,-1,-1},36000,false);
+        Check(!guard.Hold(36000),"Disabling automation releases hold");
         var state=new LinkCheck();
         for(int k=0;k<5;k++)state.Observe(new[]{0,-2,-1},80);
         Check(!state.Offline,"Local errors do not trigger disconnect");

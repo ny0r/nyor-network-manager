@@ -7,8 +7,8 @@ using System.Diagnostics;
 using System.Collections.Generic;
 
 partial class Dashboard {
-    Panel[] extra=new Panel[8];
-    Button[] nav=new Button[10];
+    Panel[] extra=new Panel[11];
+    Button[] nav=new Button[13];
     int current;
     Timer motion=new Timer{Interval=16};
     float reveal=1;
@@ -23,7 +23,7 @@ partial class Dashboard {
     void Animate(){if(!Visible||!monitor.Visible||On("noMotion")){reveal=1;return;}reveal=0;motion.Start();}
     void NavStyle(){for(int i=0;i<nav.Length;i++)if(nav[i]!=null)Style(nav[i],current==i);}
     void Page(int i){
-        current=i;if(i==7)ShowReport();
+        current=i;if(i==11)ToolsText();if(i==7)ShowReport();
         monitor.Visible=i==0;
         if(i==0)monitor.BringToFront();
         for(int j=0;j<extra.Length;j++){
@@ -41,23 +41,22 @@ partial class Dashboard {
     }
     void SetupStudio(){
         motion.Tick+=delegate{reveal=Math.Min(1,reveal+(1-reveal)*.27f+.015f);monitor.Invalidate();if(reveal>=1)motion.Stop();};
-        string[] names={"Overview","Gaming and files","Profiles","Bandwidth","Updates","History","Diagnostics","Analytics","Appearance","Alerts"};
+        string[] names={"Overview","Gaming and files","Profiles","Bandwidth","Updates","History","Diagnostics","Analytics","Appearance","Alerts","Automation","Tools","Settings"};
         for(int i=0;i<nav.Length;i++){
-            int n=i;nav[i]=i==1?toggle:Btn(names[i],14,80+i*36,133,delegate{Page(n);});
+            int n=i;nav[i]=i==1?toggle:Btn(names[i],14,64+i*32,133,delegate{Page(n);});
             var button=(SoftButton)nav[i];
-            button.DrawContent=g=>{
+            button.Height=31;tips.SetToolTip(button,names[i]);button.DrawContent=g=>{
                 var r=new Rectangle(1,1,button.Width-3,button.Height-3);
                 Tile(g,r,button.BackColor,button.BackColor,9);
-                Ink(g,new[]{"◫","▶","◎","⇅","↓","◷","∿","▥","◈","◉"}[n],9,6,button.ForeColor,16,true);
-                Ink(g,n==1?"Gaming":button.Text,32,8,button.ForeColor,13,true);
+                IconPath(g,n,button.ForeColor);
+                if(button.Width>60)Ink(g,n==1?"Gaming":button.Text,33,7,button.ForeColor,13,true);
             };
             if(i<2)continue;
             var p=extra[i-2]=new MonitorPanel{Bounds=monitor.Bounds,Visible=false};
             Controls.Add(p);
         }
-        TextAt("WORKSPACE",19,55,124,23,muted,12,true);
-        TextAt("DISPLAY",19,441,124,23,muted,12,true);
-        TextAt("v1.6.0",19,574,120,24,muted,13);
+        fold=Btn("‹",111,15,34,delegate{Change("rail",On("rail")?0:1);Rail();Arrange();});
+        tips.SetToolTip(fold,"Collapse or expand sidebar");
         try{
             Directory.CreateDirectory(Path.GetDirectoryName(config));
             if(File.Exists(Local("view.txt"))){
@@ -72,7 +71,7 @@ partial class Dashboard {
                 if(a.Length==2&&a[0].Length>0&&int.TryParse(a[1],out limit)&&limit>0&&limit<=1000)profiles[a[0]]=limit;
             }
         }catch(Exception e){Warn(e.Message);}
-        SetupProfiles(extra[0]);SetupBrowser(extra[1]);SetupUpdates(extra[2]);SetupHistory(extra[3]);Btn("Overlay",14,464,133,ToggleOverlay);SetupPro();Page(0);
+        SetupProfiles(extra[0]);SetupBrowser(extra[1]);SetupUpdates(extra[2]);SetupHistory(extra[3]);overlayBtn=Btn("Overlay",14,483,133,ToggleOverlay);SetupPro();SetupNext();Page(0);
     }
     void SetupProfiles(Panel p){
         Caption(p,"Gaming profiles",0,23);
@@ -98,7 +97,7 @@ partial class Dashboard {
             if(key.Length<1||key.Length>100||key.IndexOfAny("|,;\\/\r\n".ToCharArray())>=0){Warn("Enter one process name.");return;}
             profiles[key]= (int)limit.Value;save();
         });
-        ActionAt(p,"Remove",626,120,110,delegate{if(profiles.Remove(Mode.Clean(pick.Text)))save();});
+        ActionAt(p,"Remove",626,120,110,delegate{string gameName=Mode.Clean(pick.Text);if(profiles.Remove(gameName)){options.Remove(GameKey(gameName));options.Remove(GameKey(gameName)+".level");Persist();save();}});
         Caption(p,"If multiple profiles match, the first alphabetically wins. Remove the default game trigger separately.",350,14);
         Caption(p,"Current or last session",394,20);
         stats=Caption(p,"Waiting for a game",440);stats.ForeColor=mint;
@@ -106,12 +105,16 @@ partial class Dashboard {
     }
     void TrackGame(int rate){
         if(rate!=targetRate){ResetPacing();targetRate=rate;}
-        string next=rate>0?(playing??"Manual"):null;
+        string next=rate>0?(playing??(mode==0?"Schedule":"Manual")):null;
         if(next==activeGame)return;
-        gameClock.Stop();ShowStats();Archive();activeGame=next;ResetPacing();
+        gameClock.Stop();ShowStats();
+        if(activeGame!=null&&gameClock.Elapsed.TotalSeconds>=1)Notice("summary",activeGame+"    "+gameClock.Elapsed.ToString(@"hh\:mm\:ss")+"    "+MatchLog.Avg(latency,attempts-misses)+" ms    "+misses+" missed");
+        Archive();activeGame=next;guard.Reset();
+        if(next==null&&miniAuto&&mini!=null)mini.Close();
+        if(next!=null&&On("miniAuto")&&mini==null&&Visible&&!exiting){miniAuto=true;ShowMini();}ResetPacing();
         if(next==null&&autoOpened&&overlay!=null)overlay.Close();
         if(next!=null&&On("auto")&&overlay==null){ToggleOverlay();autoOpened=true;}
-        Notice("gameAlert",next==null?"Gaming ended. Limits released.":"Gaming started    "+next);
+        if(next!=null||!On("summary"))Notice("gameAlert",next==null?"Gaming ended. Limits released.":"Gaming started    "+next);
         if(next!=null){gameRx=gameTx=0;variation=pairs=0;priorPing=-1;began=DateTime.Now;peak=spikes=0;gameClock.Restart();attempts=misses=0;latency=0;ShowStats();}
         PublishMode();
     }
@@ -140,7 +143,7 @@ partial class Dashboard {
         PublishMode();
     }
     void StopStudio(){
-        if(hotkey)UnregisterHotKey(Handle,164);
+        EndNext();if(hotkey)UnregisterHotKey(Handle,164);
         if(!restoring)SaveLayout();
         if(overlay!=null)overlay.Close();Archive();motion.Dispose();PublishMode();
         if(restoring)return;try{SafeWrite(Local("view.txt"),new[]{selected.ToString(),graph.ToString()});}catch{}

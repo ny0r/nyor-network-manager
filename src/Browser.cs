@@ -11,7 +11,7 @@ static class Bridge {
     static string manifest=Path.Combine(dir,"host.json");
     static string[] keys={@"Software\Google\Chrome\NativeMessagingHosts\com.nyor.downloads",@"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.nyor.downloads"};
     public static void Register(bool enabled){
-        string host=Path.Combine(dir,"NYOR.Host.1.6.0.exe");
+        string host=Path.Combine(dir,"NYOR.Host.1.7.0.exe");
         if(enabled&&!File.Exists(host))File.Copy(Application.ExecutablePath,host);
         if(enabled)File.WriteAllText(manifest,"{\"name\":\"com.nyor.downloads\",\"description\":\"NYOR download counters\",\"path\":\""+host.Replace("\\","\\\\")+"\",\"type\":\"stdio\",\"allowed_origins\":[\""+Origin+"\"]}");
         foreach(string name in keys)using(var k=Registry.CurrentUser.CreateSubKey(name)){
@@ -59,25 +59,26 @@ partial class Dashboard {
     readonly PingPacing pacing=new PingPacing();
     CheckBox adapt;
     Label comparisonText,limitText,helpText;
-    int BrowserBase {get{return targetRate>0&&Get("browser")>0?Get("browser"):targetRate;}}
+    int BrowserBase {get{return targetRate>0&&RuleRate>0?RuleRate:targetRate;}}
     int BrowserTarget {get{return adapt.Checked&&smart.Checked&&protect.Checked?pacing.Target(BrowserBase):BrowserBase;}}
     void ResetPacing(){
-        budget.Reset();pacing.Release();lastBudget=session.ElapsedMilliseconds;
+        guard.Reset();budget.Reset();pacing.Release();lastBudget=session.ElapsedMilliseconds;
     }
     void BrowserProbe(int ms){
         if(!online)return;
+        pacing.Threshold=Sensitivity;
         pacing.Observe(ms,downloading,pausedByUs,activeGame!=null&&protect.Checked&&smart.Checked&&adapt.Checked);
         ShowBrowser();
     }
     void ShowBrowser(){
-        if(comparisonText==null)return;
+        if(comparisonText==null||current!=3||!Visible)return;
         string idle=pacing.IdleCount==0?"—":pacing.Idle+" ms ("+pacing.IdleCount+")";
         string load=pacing.BusyCount==0?"—":pacing.Busy+" ms ("+pacing.BusyCount+")";
         comparisonText.Text=online?"Cloudflare median      Idle   "+idle+"       Downloading   "+load+"       "+
             (pacing.IdleCount>=10&&pacing.BusyCount>=3?(pacing.Busy-pacing.Idle).ToString("+0;-0;0")+" ms":"Sampling…"):
             "Waiting for a browser report before comparing latency";
         string state=!linked?"Setup needed":!online?"No live companion":!protect.Checked?"Monitoring only":activeGame==null?"Ready for a game":
-            !smart.Checked?"Full pause requested":(budget.Holding?"Hold requested":"Flow")+"    /    "+BrowserTarget+" of "+BrowserBase+" Mbps";
+            !smart.Checked?"Full pause requested":GuardHold?"Repeated misses • brief pause":(budget.Holding?"Hold requested":"Flow")+"    /    "+BrowserTarget+" of "+BrowserBase+" Mbps";
         limitText.Text=state;
         limitText.ForeColor=online?mint:muted;
         helpText.Text=!online?"Register once, then load the extension in Brave or Chrome. Reload it if reports stop.":
@@ -136,7 +137,7 @@ partial class Dashboard {
         if(!linked)return;
         try{
             var path=Local("protect");
-            if(exiting||activeGame==null||!protect.Checked||(smart.Checked&&!budget.Holding)){if(File.Exists(path))File.Delete(path);}
+            if(exiting||activeGame==null||!protect.Checked||(smart.Checked&&!budget.Holding&&!GuardHold)){if(File.Exists(path))File.Delete(path);}
             else if(File.Exists(path))File.SetLastWriteTimeUtc(path,DateTime.UtcNow);else File.WriteAllText(path,"on");
         }catch(IOException){}catch(UnauthorizedAccessException){}
     }

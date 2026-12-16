@@ -7,6 +7,7 @@ class UiTests {
         var f=new Dashboard(false);
         f.Show();Application.DoEvents();
         var keys=f.Controls.OfType<Button>().ToDictionary(b=>b.Text);
+        keys["Overview"].PerformClick();
         var monitor=f.Controls.OfType<Panel>().Single(p=>p.Controls.OfType<Button>().Any(b=>b.Text=="Cloudflare"));
         var pick=monitor.Controls.OfType<Button>().ToDictionary(b=>b.Text);
         var probe=typeof(Dashboard).GetMethod("UpdateHealth",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);

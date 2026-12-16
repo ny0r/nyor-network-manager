@@ -42,7 +42,9 @@ partial class Dashboard{
     }
     void Rail(){
         bool small=On("rail");fold.Text=small?"›":"‹";
-        foreach(var b in nav)b.Width=small?43:133;
+        foreach(var b in nav)b.Width=small?43:132;
+        fold.Left=small?12:108;
+        foreach(var l in Controls.OfType<Label>())if(l.Text=="NYOR")l.Visible=!small;
         overlayBtn.Width=small?43:133;overlayBtn.Text=small?"O":"Overlay";compact.Text=small?"C":"Compact";
         tips.SetToolTip(overlayBtn,"Toggle overlay");ApplyTheme();Arrange();
     }
@@ -51,7 +53,7 @@ partial class Dashboard{
         "5,18 5,2|1,6 5,2 9,6|15,2 15,18|11,14 15,18 19,14","10,1 10,13|5,8 10,13 15,8|2,14 2,18 18,18 18,14","2,9 4,4 10,2 16,4 19,10 16,16 10,18 4,16|10,5 10,10 14,12",
         "1,3 19,3 19,15 1,15 1,3|6,19 14,19|4,9 7,9 9,6 12,12 14,9 16,9","3,17 3,11|9,17 9,4|15,17 15,7","2,17 4,12 15,1 19,5 8,16 2,17|12,4 16,8",
         "2,15 4,12 4,7 6,3 14,3 16,7 16,12 18,15 2,15|8,18 12,18","12,1 3,11 9,11 7,19 17,8 11,8 12,1","2,3 18,3 18,17 2,17 2,3|5,7 8,10 5,13|10,13 15,13",
-        "1,5 19,5|1,10 19,10|1,15 19,15|6,3 6,7|14,8 14,12|8,13 8,17"};
+        "1,5 19,5|1,10 19,10|1,15 19,15|6,3 6,7|14,8 14,12|8,13 8,17","2,2 8,2 8,8 2,8 2,2|12,2 18,2 18,8 12,8 12,2|2,12 8,12 8,18 2,18 2,12|12,12 18,12 18,18 12,18 12,12"};
     static PointF[][][] paths=vectors.Select(icon=>icon.Split('|').Select(path=>path.Split(' ').Select(pair=>new PointF(int.Parse(pair.Split(',')[0]),int.Parse(pair.Split(',')[1]))).ToArray()).ToArray()).ToArray();
     static void IconPath(Graphics g,int index,Color c){
         var state=g.Save();g.TranslateTransform(10,7);g.ScaleTransform(.82f,.82f);
@@ -133,7 +135,7 @@ partial class Dashboard{
         Flag(p,"hideRates","Hide dashboard speeds",412,188,350);
         Flag(p,"hardware","CPU, RAM and GPU metrics",412,228,350);
         ActionAt(p,"FPS source",412,279,148,PickFps);
-        ActionAt(p,"Changelog",576,279,149,delegate{Page(4);});
+        ActionAt(p,"Security review",576,279,149,delegate{Page(4);});
         ActionAt(p,"Export settings",412,329,148,delegate{ConfigFile(false);});
         ActionAt(p,"Import settings",576,329,149,delegate{ConfigFile(true);});
         Action filter=delegate{list.Items.Clear();foreach(var s in index.Where(v=>v.Title.IndexOf(search.Text,StringComparison.OrdinalIgnoreCase)>=0))list.Items.Add(s);if(list.Items.Count>0)list.SelectedIndex=0;};

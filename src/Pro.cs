@@ -152,7 +152,7 @@ partial class Dashboard {
         try{
             if(restore){
                 if(!File.Exists(Path.Combine(dir,"ready"))){Warn("Create a backup first.");return;}
-                if(job!=null||activeGame!=null||installing){Warn("Finish transfers and select Normal first.");return;}
+                if(job!=null||activeGame!=null){Warn("Finish transfers and select Normal first.");return;}
                 if(MessageBox.Show(this,"Restore saved settings and restart NYOR?","NYOR",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
                 string undo=Local("before-restore");Directory.CreateDirectory(undo);
                 foreach(var name in settingFiles){

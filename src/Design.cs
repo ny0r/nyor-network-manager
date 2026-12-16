@@ -9,7 +9,7 @@ using System.Net.NetworkInformation;
 
 partial class Dashboard {
     static Color ink=Color.FromArgb(240,244,249),line=Color.FromArgb(44,49,60);
-    static Color[] colors={Color.FromArgb(103,242,201),Color.FromArgb(125,196,255),Color.FromArgb(194,164,255),Color.FromArgb(255,179,137),Color.LightPink,Color.Khaki,Color.Aquamarine,Color.YellowGreen,Color.Plum,Color.Coral,Color.LightSteelBlue,Color.Cyan,Color.FromArgb(255,0xff,0x9d,0xbb),Color.FromArgb(255,0xe1,0xaa,0xff),Color.FromArgb(255,0xf6,0xbd,0x60),Color.FromArgb(255,0xa2,0xd2,0xff),Color.FromArgb(255,0x80,0xed,0x99),Color.FromArgb(255,0x90,0xdb,0xf4),Color.FromArgb(255,0xff,0xd6,0xa5),Color.FromArgb(255,0xfd,0xff,0xb6),Color.FromArgb(255,0xca,0xff,0xbf),Color.FromArgb(255,0x9b,0xf6,0xff),Color.FromArgb(255,0xbd,0xb2,0xff),Color.FromArgb(255,0xff,0xc6,0xff),Color.FromArgb(255,0xff,0xa6,0x9e),Color.FromArgb(255,0x99,0xe2,0xb4),Color.FromArgb(255,0xe9,0xc4,0x6a),Color.FromArgb(255,0xf4,0xa2,0x61),Color.FromArgb(255,0x76,0xca,0xca),Color.FromArgb(255,0xf8,0xc8,0xdc),Color.FromArgb(255,0xe0,0xe1,0xdd),Color.FromArgb(255,0xc1,0xfb,0xa4)};
+    static Color[] colors={DashboardArt.Lavender,Color.FromArgb(125,196,255),Color.FromArgb(194,164,255),Color.FromArgb(255,179,137),Color.LightPink,Color.Khaki,Color.Aquamarine,Color.YellowGreen,Color.Plum,Color.Coral,Color.LightSteelBlue,Color.Cyan,Color.FromArgb(255,0xff,0x9d,0xbb),Color.FromArgb(255,0xe1,0xaa,0xff),Color.FromArgb(255,0xf6,0xbd,0x60),Color.FromArgb(255,0xa2,0xd2,0xff),Color.FromArgb(255,0x80,0xed,0x99),Color.FromArgb(255,0x90,0xdb,0xf4),Color.FromArgb(255,0xff,0xd6,0xa5),Color.FromArgb(255,0xfd,0xff,0xb6),Color.FromArgb(255,0xca,0xff,0xbf),Color.FromArgb(255,0x9b,0xf6,0xff),Color.FromArgb(255,0xbd,0xb2,0xff),Color.FromArgb(255,0xff,0xc6,0xff),Color.FromArgb(255,0xff,0xa6,0x9e),Color.FromArgb(255,0x99,0xe2,0xb4),Color.FromArgb(255,0xe9,0xc4,0x6a),Color.FromArgb(255,0xf4,0xa2,0x61),Color.FromArgb(255,0x76,0xca,0xca),Color.FromArgb(255,0xf8,0xc8,0xdc),Color.FromArgb(255,0xe0,0xe1,0xdd),Color.FromArgb(255,0xc1,0xfb,0xa4)};
     Comparison comparison=new Comparison();
     Button[] tabs=new Button[3];
     Button accent,compact;
@@ -86,7 +86,7 @@ partial class Dashboard {
         graph=index;Animate();for(int i=0;i<3;i++)Style(tabs[i],i==graph);monitor.Invalidate();
     }
     void ApplyTheme(){
-        mint=Get("custom")!=0?Color.FromArgb(Get("custom")):colors[theme];card=Color.FromArgb(12+mint.R/28,14+mint.G/28,20+mint.B/28);NavStyle();accent.Text=new[]{"Mint","Sky","Violet","Peach","Rose","Gold","Lagoon","Lime","Orchid","Ember","Slate","Ice","Berry","Iris","Honey","Cloud","Leaf","Pool","Apricot","Lemon","Pistachio","Arctic","Lilac","Petal","Salmon","Sage","Sand","Clay","Teal","Blush","Fog","Pear"}[theme]+"  /  Color";if(On("rail"))accent.Text="●";
+        mint=Get("custom")!=0?Color.FromArgb(Get("custom")):colors[theme];card=DashboardArt.Panel;NavStyle();accent.Text=new[]{"Iris","Sky","Violet","Peach","Rose","Gold","Lagoon","Lime","Orchid","Ember","Slate","Ice","Berry","Iris","Honey","Cloud","Leaf","Pool","Apricot","Lemon","Pistachio","Arctic","Lilac","Petal","Salmon","Sage","Sand","Clay","Teal","Blush","Fog","Pear"}[theme]+"  /  Color";if(On("rail"))accent.Text="●";
         if(Get("custom")!=0&&!On("rail"))accent.Text="Custom";accent.ForeColor=mint;start.BackColor=mint;bar.BackColor=mint;detected.ForeColor=status.ForeColor=mint;
         foreach(var l in Controls.OfType<Label>())if(l.Text=="NYOR")l.ForeColor=mint;
         values[0].ForeColor=mint;

@@ -7,8 +7,8 @@ using System.Diagnostics;
 using System.Collections.Generic;
 
 partial class Dashboard {
-    Panel[] extra=new Panel[11];
-    Button[] nav=new Button[13];
+    Panel[] extra=new Panel[12];
+    Button[] nav=new Button[14];
     int current;
     Timer motion=new Timer{Interval=16};
     float reveal=1;
@@ -23,6 +23,7 @@ partial class Dashboard {
     void Animate(){if(!Visible||!monitor.Visible||On("noMotion")){reveal=1;return;}reveal=0;motion.Start();}
     void NavStyle(){for(int i=0;i<nav.Length;i++)if(nav[i]!=null)Style(nav[i],current==i);}
     void Page(int i){
+        heading.Text=i==13?"Network overview":i==0?"Network health":nav[i].Text;
         current=i;if(i==11)ToolsText();if(i==7)ShowReport();
         monitor.Visible=i==0;
         if(i==0)monitor.BringToFront();
@@ -41,15 +42,17 @@ partial class Dashboard {
     }
     void SetupStudio(){
         motion.Tick+=delegate{reveal=Math.Min(1,reveal+(1-reveal)*.27f+.015f);monitor.Invalidate();if(reveal>=1)motion.Stop();};
-        string[] names={"Overview","Gaming and files","Profiles","Bandwidth","Updates","History","Diagnostics","Analytics","Appearance","Alerts","Automation","Tools","Settings"};
+        string[] names={"Overview","Gaming and files","Profiles","Bandwidth","Updates","History","Diagnostics","Analytics","Appearance","Alerts","Automation","Tools","Settings","Dashboard"};
         for(int i=0;i<nav.Length;i++){
             int n=i;nav[i]=i==1?toggle:Btn(names[i],14,64+i*32,133,delegate{Page(n);});
             var button=(SoftButton)nav[i];
-            button.Height=31;tips.SetToolTip(button,names[i]);button.DrawContent=g=>{
-                var r=new Rectangle(1,1,button.Width-3,button.Height-3);
-                Tile(g,r,button.BackColor,button.BackColor,9);
-                IconPath(g,n,button.ForeColor);
-                if(button.Width>60)Ink(g,n==1?"Gaming":button.Text,33,7,button.ForeColor,13,true);
+            button.SetBounds(9,62+(i==13?0:i+1)*30,132,29);
+            tips.SetToolTip(button,names[i]);button.DrawContent=g=>{
+                bool active=current==n;
+                DashboardArt.Nav(g,button.Width,button.Height,active,mint);
+                var color=active?Color.White:DashboardArt.Muted;
+                IconPath(g,n,color);
+                if(button.Width>60)Ink(g,n==1?"Gaming":n==0?"Health":button.Text,33,6,color,13,active);
             };
             if(i<2)continue;
             var p=extra[i-2]=new MonitorPanel{Bounds=monitor.Bounds,Visible=false};
@@ -71,7 +74,7 @@ partial class Dashboard {
                 if(a.Length==2&&a[0].Length>0&&int.TryParse(a[1],out limit)&&limit>0&&limit<=1000)profiles[a[0]]=limit;
             }
         }catch(Exception e){Warn(e.Message);}
-        SetupProfiles(extra[0]);SetupBrowser(extra[1]);SetupUpdates(extra[2]);SetupHistory(extra[3]);overlayBtn=Btn("Overlay",14,483,133,ToggleOverlay);SetupPro();SetupNext();Page(0);
+        SetupProfiles(extra[0]);SetupBrowser(extra[1]);SetupUpdates(extra[2]);SetupHistory(extra[3]);overlayBtn=Btn("Overlay",14,483,133,ToggleOverlay);SetupPro();SetupNext();SetupHome(extra[11]);Page(13);
     }
     void SetupProfiles(Panel p){
         Caption(p,"Gaming profiles",0,23);
@@ -182,5 +185,26 @@ partial class Dashboard {
             var file=Local("sessions.txt");File.WriteAllLines(file+".tmp",history.Items.Cast<string>());
             if(File.Exists(file))File.Replace(file+".tmp",file,null);else File.Move(file+".tmp",file);
         }catch(Exception e){lastNote="History save failed. "+e.Message;}
+    }
+}
+
+partial class Dashboard {
+    Label heading;
+    readonly DashboardArt home=new DashboardArt();
+    void SetupHome(Panel p){
+        p.Cursor=Cursors.Hand;
+        p.Paint+=(sender,e)=>{
+            var target=probes[1];home.Accent=mint;
+            home.Router=string.IsNullOrEmpty(targets[0])?"Unavailable":targets[0];
+            home.Session=session.Elapsed.ToString(@"hh\:mm\:ss");
+            home.Mode=activeGame==null?"Normal":"Gaming";
+            home.Delay=Delay(target);home.Jitter=values[3].Text;home.Loss=target.LivePercent;
+            home.Missed=target.Lost.ToString();
+            home.Quality=probes.Select(LinkCheck.Score).ToArray();
+            home.Down=down.ToArray();home.Up=up.ToArray();home.Ping=target.Recent.Data.Select(n=>(float)n).ToArray();
+            home.Rates=new[]{appRates[0],linked?appRates[1]:-1,linked?appRates[2]:-1};
+            home.Paint(e.Graphics,p.Width,p.Height);
+        };
+        p.MouseClick+=(sender,e)=>{int target=home.Hit(e.X,e.Y,p.Width,p.Height);if(target==0){SelectTarget(1);ChangeGraph(1);}Page(target);};
     }
 }

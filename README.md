@@ -5,3 +5,11 @@
 The 1.7.0 ZIP and standalone executable have been withdrawn from the current branch. The update feed is closed. Older clients may report invalid release metadata. Existing installations, cached copies, older archives and Git history are unaffected. No previous version is being recommended as a substitute.
 
 1.7.1 is a source-only investigation. There is no approved executable. Checksums and successful builds do not establish safety.
+
+## Network overview
+
+The dashboard combines a collapsible icon sidebar, gateway and session details, three connection scores, latency and traffic charts, and app download rates. Select a panel to inspect the relevant workspace. The Health view retains the detailed target history.
+
+![NYOR dashboard design with sample data](preview.png)
+
+This preview uses the dashboard renderer with simulated measurements and a representative window frame. Browser rates are illustrative. The review source disables the native browser connection, update installation and sign-in registration. See the [audit and release criteria](SECURITY.md).

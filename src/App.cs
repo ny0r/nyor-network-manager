@@ -7,14 +7,13 @@ using System.Net.NetworkInformation;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using Microsoft.Win32;
 using System.Reflection;
 [assembly:AssemblyTitle("NYOR Network Manager")]
-[assembly:AssemblyVersion("1.7.0.0")]
+[assembly:AssemblyVersion("1.7.1.0")]
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 partial class Dashboard:Form {
     static Color mint=Color.FromArgb(103,242,201),lilac=Color.FromArgb(184,166,255),
-        muted=Color.FromArgb(166,178,196),card=Color.FromArgb(17,21,28),field=Color.FromArgb(35,41,52);
+        muted=Color.FromArgb(166,178,196),card=Color.FromArgb(17,21,28),field=Color.FromArgb(30,30,46);
     Label[] values=new Label[5],metricLabels=new Label[5];
     Label status,detected,progress;
     TextBox games,link;
@@ -28,7 +27,7 @@ partial class Dashboard:Form {
     Transfer job;
     string playing;
         class MonitorPanel:Panel{
-        public MonitorPanel(){DoubleBuffered=true;BackColor=Color.Black;}
+        public MonitorPanel(){DoubleBuffered=true;BackColor=DashboardArt.Canvas;}
     }
     MonitorPanel monitor=new MonitorPanel();
     string[] targets={"","1.1.1.1","8.8.8.8"};
@@ -71,6 +70,7 @@ partial class Dashboard:Form {
         values[3].Text=p.Recent.Jitter<0?"—":p.Recent.Jitter.ToString("0.0")+" ms";
         values[4].Text=p.LivePercent;
         values[4].ForeColor=HealthColor(p);
+        if(current==13&&Visible)extra[11].Invalidate();
         if(monitor.Visible)monitor.Invalidate(true);if(mini!=null)mini.Invalidate();if(overlay!=null)overlay.Invalidate();
     }
 
@@ -79,9 +79,7 @@ partial class Dashboard:Form {
     Stopwatch watch=Stopwatch.StartNew();
     Dictionary<string,long[]> previous=new Dictionary<string,long[]>();
     bool busy,exiting;
-    const string run=@"Software\Microsoft\Windows\CurrentVersion\Run";
     string config=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"NYOR","settings.txt");
-    string entry="\""+Application.ExecutablePath+"\" --tray";
     T Place<T>(T c,int x,int y,int w,int h) where T:Control{
         c.SetBounds(x,y,w,h); Controls.Add(c);c.BringToFront();return c;
     }
@@ -98,15 +96,15 @@ partial class Dashboard:Form {
     }
     void Warn(string msg){MessageBox.Show(this,msg,"NYOR",MessageBoxButtons.OK,MessageBoxIcon.Information);}
     public Dashboard(bool hidden){
-        Text="NYOR  •  Network Manager  1.7.0  •  Intelligent Network Optimization Edition";
-        BackColor=Color.Black; ForeColor=Color.White;Font=Face(14);
+        Text="NYOR  •  Network Manager  1.7.1  •  Security review";
+        BackColor=DashboardArt.Canvas; ForeColor=Color.White;Font=Face(14);
         AutoScaleMode=AutoScaleMode.None;DoubleBuffered=true;
         FormBorderStyle=FormBorderStyle.Sizable;MaximizeBox=true;
         ClientSize=new Size(820,650);MinimumSize=Size;ResizeRedraw=true;StartPosition=FormStartPosition.CenterScreen;
         using(var iconStream=Assembly.GetExecutingAssembly().GetManifestResourceStream("nyor.ico"))
             Icon=new Icon(iconStream);
-        TextAt("NYOR",24,13,98,42,mint,28,true);
-        TextAt("Network Manager",156,17,230,37,Color.White,19,true);
+        TextAt("NYOR",38,12,73,38,mint,19,true).BackColor=DashboardArt.Rail;
+        heading=TextAt("Network overview",170,11,315,37,Color.White,20,true);
         status=TextAt("",435,17,360,36,mint,15,true);status.TextAlign=ContentAlignment.MiddleRight;
         string[] names={"Download","Upload","Ping","Jitter","Loss / last 60"};
         for(int i=0;i<5;i++){
@@ -147,16 +145,8 @@ partial class Dashboard:Form {
         pause.Enabled=stop.Enabled=false;
         progress=TextAt("Ready for a file",25,534,768,25,Color.White,14);
         bar=Place(new Panel{BackColor=mint},25,566,0,5);
-        startup=Place(new CheckBox{Text="Start in tray at sign-in",BackColor=Color.Black,ForeColor=muted,FlatStyle=FlatStyle.Flat},25,602,220,30);
-        try{using(var key=Registry.CurrentUser.OpenSubKey(run))startup.Checked=key!=null && (string)key.GetValue("NYOR")==entry;}
-        catch{startup.Enabled=false;}
-        startup.Click+=delegate{
-            try{using(var key=Registry.CurrentUser.CreateSubKey(run)){
-                if(startup.Checked)key.SetValue("NYOR",entry);
-                else if((string)key.GetValue("NYOR")==entry)key.DeleteValue("NYOR",false);
-            }}catch(Exception ex){startup.Checked=!startup.Checked;Warn(ex.Message);}
-        };
-        
+        startup=Place(new CheckBox{Text="Start in tray at sign-in",BackColor=DashboardArt.Canvas,ForeColor=muted,FlatStyle=FlatStyle.Flat},25,602,220,30);
+        startup.Enabled=false;startup.Text="Security review   /   v1.7.1";
         hideBtn=Btn("Hide",586,601,98,Hide);exitBtn=Btn("Exit",695,601,99,Quit);
         var menu=new ContextMenuStrip();
         menu.Items.Add("Open NYOR",null,delegate{Reveal();});
@@ -165,7 +155,7 @@ partial class Dashboard:Form {
         tray=new NotifyIcon{Icon=Icon,Text="NYOR",ContextMenuStrip=menu,Visible=true};
         tray.DoubleClick+=delegate{Reveal();};
         FormClosing+=(o,e)=>{
-            if(installing&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;return;}
+
             if(!restoring && !exiting && e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();return;}
             exiting=true;StopStudio();timer.Stop();if(mini!=null)mini.Close();tips.Dispose();if(job!=null)job.Stop();tray.Visible=false;tray.Dispose();
         };
@@ -179,12 +169,12 @@ partial class Dashboard:Form {
             if(c==games||c==link||c==progress||c==detected)c.Anchor=AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Top;
             else if(c.Left>590 && c.Top>150)c.Anchor=AnchorStyles.Right|AnchorStyles.Top;
         }
-        ClientSize=new Size(1110,690);
+        ClientSize=new Size(1190,775);
         SetupMonitor();SetupStudio();SetMode(0);timer.Tick+=delegate{Tick();};timer.Start();
     }
     void Reveal(){if(mini!=null){mini.Close();return;}WindowState=FormWindowState.Normal;Show();Activate();}
     void Quit(){
-        if(installing)return;
+
         if(job!=null){
             if(MessageBox.Show("Cancel the current download and exit?","NYOR",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
             exiting=true;job.Stop();return;
@@ -275,6 +265,11 @@ partial class Dashboard:Form {
     }
     protected override void OnPaint(PaintEventArgs e){
         base.OnPaint(e);var g=e.Graphics;
+        int railWidth=On("rail")?60:150;
+        using(var brush=new SolidBrush(DashboardArt.Rail))g.FillRectangle(brush,0,0,railWidth,ClientSize.Height-55);
+        using(var brush=new SolidBrush(mint))g.FillEllipse(brush,14,23,17,17);
+        using(var pen=new Pen(DashboardArt.Canvas,1.5f))g.DrawLines(pen,new[]{new Point(15,32),new Point(19,32),new Point(22,27),new Point(25,35),new Point(28,31),new Point(31,31)});
+        using(var pen=new Pen(DashboardArt.Border))g.DrawLine(pen,railWidth,0,railWidth,ClientSize.Height-55);
         int w=ClientSize.Width-150;g.TranslateTransform(150,0);
         if(current!=1)return;
         Tile(g,new Rectangle(25,133,w-50,96),card,line);
@@ -318,14 +313,14 @@ partial class Dashboard:Form {
         try{
             string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"NYOR");
             Directory.CreateDirectory(dir);
-            File.WriteAllText(Path.Combine(dir,"startup.log"),DateTime.Now.ToString("s")+"   NYOR 1.7.0\r\n"+e.ToString());
+            File.WriteAllText(Path.Combine(dir,"startup.log"),DateTime.Now.ToString("s")+"   NYOR 1.7.1\r\n"+e.ToString());
             detail+="\r\n\r\nDetails saved in %LOCALAPPDATA%\\NYOR\\startup.log";
         }catch{}
-        MessageBox.Show(detail,"NYOR 1.7.0 could not start",MessageBoxButtons.OK,MessageBoxIcon.Error);
+        MessageBox.Show(detail,"NYOR 1.7.1 could not start",MessageBoxButtons.OK,MessageBoxIcon.Error);
     }
     [STAThread] static void Main(string[] args){
-        if(Bridge.Run(args))return;
-        try{if(!FinishUpdate(args))Launch(args);}catch(Exception ex){StartupError(ex);Environment.ExitCode=1;}
+        if(args.Length!=0)return;
+        try{Launch(args);}catch(Exception ex){StartupError(ex);Environment.ExitCode=1;}
     }
     static void Launch(string[] args){
         bool first;
@@ -337,7 +332,7 @@ partial class Dashboard:Form {
                 if(windows)try{
                     using(var ev=System.Threading.EventWaitHandle.OpenExisting(signal)){ev.Set();return;}
                 }catch(System.Threading.WaitHandleCannotBeOpenedException){}
-                MessageBox.Show("An earlier NYOR is running. Right-click its tray icon and choose Exit before opening 1.7.0.","NYOR");return;
+                MessageBox.Show("An earlier NYOR is running. Right-click its tray icon and choose Exit before opening 1.7.1.","NYOR");return;
             }
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
             System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;

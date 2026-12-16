@@ -6,46 +6,10 @@ using System.Windows.Forms;
 using Microsoft.Win32;
 
 static class Bridge {
-    const string Origin="chrome-extension://jinfboofofhophiipomiiegdoiifbcao/";
-    static string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"NYOR");
-    static string manifest=Path.Combine(dir,"host.json");
-    static string[] keys={@"Software\Google\Chrome\NativeMessagingHosts\com.nyor.downloads",@"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.nyor.downloads"};
-    public static void Register(bool enabled){
-        string host=Path.Combine(dir,"NYOR.Host.1.7.0.exe");
-        if(enabled&&!File.Exists(host))File.Copy(Application.ExecutablePath,host);
-        if(enabled)File.WriteAllText(manifest,"{\"name\":\"com.nyor.downloads\",\"description\":\"NYOR download counters\",\"path\":\""+host.Replace("\\","\\\\")+"\",\"type\":\"stdio\",\"allowed_origins\":[\""+Origin+"\"]}");
-        foreach(string name in keys)using(var k=Registry.CurrentUser.CreateSubKey(name)){
-            if(enabled)k.SetValue("",manifest);
-            else if((string)k.GetValue("")==manifest)k.DeleteValue("",false);
-        }
-    }
+    internal const string Origin="chrome-extension://jinfboofofhophiipomiiegdoiifbcao/";
     public static bool Fresh(string path){return File.Exists(path)&&Math.Abs((DateTime.UtcNow-File.GetLastWriteTimeUtc(path)).TotalSeconds)<7;}
     public static bool Valid(string[] a){
         int n;return a.Length==4&&(a[0]=="Chrome"||a[0]=="Brave")&&a.Skip(1).All(t=>int.TryParse(t,out n)&&n>=0);
-    }
-    public static bool Run(string[] args){
-        if(args.Length==0||args[0]!=Origin)return false;
-        try{
-            using(var input=new BinaryReader(Console.OpenStandardInput()))
-            using(var output=new BinaryWriter(Console.OpenStandardOutput())){
-                while(true){
-                    int length=input.ReadInt32();if(length<3||length>100)break;
-                    var raw=input.ReadBytes(length);if(raw.Length!=length)break;
-                    var parts=Encoding.ASCII.GetString(raw,1,length-2).Split('|');
-                    if(!Valid(parts))break;
-                    if(!File.Exists(Path.Combine(dir,"linked")))break;
-                    string state=Path.Combine(dir,"protect");
-                    bool on=false;
-                    try{
-                        File.WriteAllLines(Path.Combine(dir,parts[0]+".rates"),parts);
-                        on=Fresh(state)&&File.ReadAllText(state)=="on";
-                    }catch(IOException){}
-                    var msg=Encoding.ASCII.GetBytes(on?"{\"gaming\":true}":"{\"gaming\":false}");
-                    output.Write(msg.Length);output.Write(msg);output.Flush();
-                }
-            }
-        }catch(Exception){}
-        return true;
     }
 }
 partial class Dashboard {
@@ -77,11 +41,11 @@ partial class Dashboard {
         comparisonText.Text=online?"Cloudflare median      Idle   "+idle+"       Downloading   "+load+"       "+
             (pacing.IdleCount>=10&&pacing.BusyCount>=3?(pacing.Busy-pacing.Idle).ToString("+0;-0;0")+" ms":"Sampling…"):
             "Waiting for a browser report before comparing latency";
-        string state=!linked?"Setup needed":!online?"No live companion":!protect.Checked?"Monitoring only":activeGame==null?"Ready for a game":
+        string state=!linked?"Security hold":!online?"No live companion":!protect.Checked?"Monitoring only":activeGame==null?"Ready for a game":
             !smart.Checked?"Full pause requested":GuardHold?"Repeated misses • brief pause":(budget.Holding?"Hold requested":"Flow")+"    /    "+BrowserTarget+" of "+BrowserBase+" Mbps";
         limitText.Text=state;
         limitText.ForeColor=online?mint:muted;
-        helpText.Text=!online?"Register once, then load the extension in Brave or Chrome. Reload it if reports stop.":
+        helpText.Text=!online?"Leave the companion disabled until review is complete.":
             !protect.Checked?"Enable protection to control downloads when Gaming starts.":
             !smart.Checked?"Full pause during Gaming. Normal resumes files paused by NYOR.":
             !adapt.Checked?"Smart pacing uses short pauses to aim for your game profile’s average rate.":
@@ -96,7 +60,7 @@ partial class Dashboard {
         comparisonText=Caption(p,"",200,15);comparisonText.ForeColor=ink;
         Caption(p,"Browser protection",256,20);
         limitText=Caption(p,"",300,17);
-        linked=File.Exists(Local("linked"));
+        linked=false;
         protect=new CheckBox{Text="Protect during Gaming",Checked=linked&&File.Exists(Local("autoPause")),Enabled=linked};
         protect.SetBounds(28,345,220,32);p.Controls.Add(protect);
         smart=new CheckBox{Text="Smart pacing",Checked=File.Exists(Local("pacing")),Enabled=protect.Checked};
@@ -121,15 +85,7 @@ partial class Dashboard {
             catch(Exception e){Warn(e.Message);}
         };
         ActionAt(p,"Reset samples",338,443,160,delegate{pacing.Clear();ResetPacing();PublishMode();});
-        ActionAt(p,"Setup help",513,443,138,delegate{
-            Warn("Register once, then open brave://extensions or chrome://extensions. Enable Developer mode and load the extracted extension folder. Keep your existing extension when upgrading. Turn protection off before removing it.");
-        });
-        ActionAt(p,"Register",26,443,140,delegate{
-            try{Bridge.Register(true);File.WriteAllText(Local("linked"),"yes");linked=protect.Enabled=true;ReadBrowser();ShowBrowser();Warn("Registered. Load or reload the extension in your browser.");}catch(Exception e){Warn(e.Message);}
-        });
-        ActionAt(p,"Disconnect",181,443,140,delegate{
-            try{protect.Checked=false;linked=protect.Enabled=false;File.Delete(Local("linked"));File.Delete(Local("protect"));Bridge.Register(false);ReadBrowser();ShowBrowser();}catch(Exception e){Warn(e.Message);}
-        });
+        Caption(p,"Browser integration suspended during the security review.",443,14);
         Caption(p,"Counts in parentheses show successful probes per group, up to 60. Use resumable downloads for pacing.",484,14);
     }
     void PublishMode(){

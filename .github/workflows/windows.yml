@@ -45,3 +45,17 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or !(Test-Path $path)) {throw "Scan failed or file quarantined"}
           }
           if (Get-MpThreatDetection | Where-Object { $_.Resources -match 'NYOR' }) {throw "Detection reported"}
+  review:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile Windows source and test fixtures without launching NYOR
+        shell: cmd
+        run: src\build.cmd
+      - name: Check update suspension and mock browser behavior
+        shell: bash
+        run: |
+          if grep -E 'Process.Start|WebRequest|File.Replace' src/Updates.cs; then exit 1; fi
+          node src/browser-test.js

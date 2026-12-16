@@ -1,5 +1,5 @@
 1.6.0.0
-c5840b7f9a215b44da38378cba161790395f1e53b12270883492f9afd7eac685
+9c24c825b6af2756e9d7ca479f43a7a34df682b6c7e2471c2caeeae9cf334dea
 NYOR 1.6.0 — Professional Gaming Edition
 
 • Appearance with palette previews, custom colors and overlay controls

@@ -85,9 +85,10 @@ partial class Dashboard {
         updateStatus.Text="Downloading NYOR "+nextVersion;
         try{
             if(new DriveInfo(Path.GetPathRoot(dir)).AvailableFreeSpace<40000000)throw new IOException("Free 40 MB before updating.");
-            byte[] data;
+            byte[] data=null;
             try{data=await Task.Run(()=>ReadFeed("NYOR.exe",16000000,n=>BeginInvoke((Action)(()=>percent.Value=n))));}
-            catch(WebException){
+            catch(WebException){updateStatus.Text="Connection interrupted."; }
+            if(data==null){
                 updateStatus.Text="Connection interrupted. Retrying once…";await Task.Delay(1800);
                 if(exiting)return;
                 data=await Task.Run(()=>ReadFeed("NYOR.exe",16000000,n=>BeginInvoke((Action)(()=>percent.Value=n))));

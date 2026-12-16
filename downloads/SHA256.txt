@@ -1,1 +1,1 @@
-62246124c78dbedf49a12178a358c603c76cddbdb3f508579eca9c2d9c712f8c  NYOR-Network-Manager-v1.6.0.zip
+d6a0667cf36f1df97ab25e2b7f047325df514d1a33c43e087eba685717a437ec  NYOR-Network-Manager-v1.6.0.zip

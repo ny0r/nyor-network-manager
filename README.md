@@ -1,41 +1,38 @@
-# NYOR Network Manager 1.2.1
+# NYOR Network Manager 1.3.0
 
 A portable Windows 11 desktop monitor for comparing router and internet latency during a game.
 
-[Download the Windows ZIP](https://github.com/ny0r/nyor-network-manager/raw/main/downloads/NYOR-Network-Manager-v1.2.1.zip) · [SHA-256](downloads/SHA256.txt)
+[Download the Windows ZIP](https://github.com/ny0r/nyor-network-manager/raw/main/downloads/NYOR-Network-Manager-v1.3.0.zip) · [SHA-256](downloads/SHA256.txt)
 
 ![Network health dashboard with simulated probe data](preview.png)
 
 *Preview uses simulated data. The counters in your session start at zero.*
 
-## Upgrade from 1.1 or 1.2
+## Upgrade
 
-1. Finish any active download. Right-click the NYOR tray icon and choose **Exit**.
-2. Extract the ZIP and replace **NYOR.exe** in the old folder. Keep a backup of the previous version. Use the same path if you enabled startup at sign-in.
-3. Open the new executable as a standard user. Game names, speed limit, timeout and notification preferences carry over. The build is unsigned. Keep Windows security protections enabled.
+Finish transfers, exit the previous tray instance, back up the old folder and extract the ZIP to a writable local folder. Start NYOR.exe with a normal Windows account. Re-enable sign-in startup if the executable moved. Existing preferences stay in %LOCALAPPDATA%\NYOR. The build is unsigned. Compare the ZIP SHA-256 before running. Startup exceptions are logged to startup.log in the preferences folder.
 
-## 1.2.1 startup repair
+## Monitor
 
-The 1.2 ZIP crashed on Windows loading the comparison counter. This build uses a fixed 60-round buffer and Microsoft .NET Framework reference assemblies. Opening NYOR again brings the running 1.2.1 instance back from the tray. A managed startup exception now displays a message and attempts to write a local log at `%LOCALAPPDATA%\NYOR\startup.log`. Keep logs private.
+Choose a card and Loss, Ping or Jitter. The app remembers the chart and target at exit. Cycle through 12 dark palettes with the color button. Compact stays on top. Click inside to switch targets or double-click to restore. Closing the main window hides it to the tray.
 
-[Windows launch checks](https://github.com/ny0r/nyor-network-manager/actions/workflows/windows.yml) verify both checksums, start the packaged executable, check for a responsive dashboard, exercise a second launch, and rebuild and test the source.
+Each second, ICMP probes check the first detected wired or wireless IPv4 gateway, Cloudflare and Google. Last 60 counts valid probes. The five-minute window uses elapsed time. Amber markers show missed replies. The paired counter only compares rounds with a router reply and valid internet probes. Misses alone cannot establish game packet loss. Check the router IP if you have multiple adapters.
 
-## What changed
+## Profiles and downloads
 
-- Select a target card for five-minute loss, latency and jitter charts. Amber points indicate missed replies. Jitter shows mean absolute variation between consecutive successful samples in the last 60 probes.
-- Compare the last 60 valid probes, the previous five minutes and the current session. The paired counter tracks rounds where both internet targets missed a reply while the router responded. It excludes local probe errors and retains 60 comparable rounds.
-- Switch to **Compact** for an always-on-top readout of the selected target, PC traffic and mode. Drag the title bar to move it. Double-click inside the window or close it to return.
-- Resize the main window or cycle the color button through mint, sky, violet and peach. The accent is saved automatically. The Windows title bar requests dark mode when supported.
-- Router detection uses the first active wired or Wi-Fi IPv4 gateway found at launch. Check the address on the card, especially on machines with multiple adapters. Restart NYOR after changing networks.
+Auto checks process names locally, including LDPlayer by default. In Profiles select a running process or enter its name and save the desired Mbps. The first matching profile alphabetically overrides the default limit. Removing a profile keeps any separate trigger in Gaming and files. Gaming forces the cap. Normal releases it. The current or last gaming session shows duration and Cloudflare response statistics until the next session or app exit.
 
-**Watch** means a recent miss. **Unstable** indicates three consecutive misses or at least three misses at 5% or more after 20 probes. The alert clears when one or fewer misses remain. Each target has a five-minute notification cooldown. Ping responses alone cannot establish where a connection problem originates or how much game traffic was lost.
+The Mbps cap applies to direct HTTPS downloads started inside NYOR. PC traffic includes other processes. The Bandwidth page measures NYOR managed transfers and browser download byte changes sampled every two seconds. Short transfers can be missed. Only the latest reporting profile per browser is shown. Brave can report as Chrome when browser identification is disabled. Streaming, Steam and router settings are outside this control.
 
-## Gaming and files
+## Optional browser companion
 
-Auto uses the configured process names, including LDPlayer. Gaming forces the chosen cap and Normal removes it. Use **Save** to retain settings. The limiter only applies to direct HTTPS downloads initiated in NYOR. It does not control Steam, browser downloads, Windows Update or the router. Closing the window hides it to the tray. Exit stops monitoring and cancels the current download.
+1. Click Bandwidth then Register. NYOR registers its native messaging helper under HKCU for Chrome and Brave. The browser launches a separate copy of NYOR to exchange counters and a protection flag over standard I/O.
+2. Open brave://extensions or chrome://extensions. Enable Developer mode, choose Load unpacked, then select the extracted extension folder. Keep this folder. Use one profile per browser.
+3. Enable browser protection in Bandwidth. Test with a resumable file. Gaming pauses eligible browser downloads, including new ones. Normal requests resume only for IDs paused by NYOR. The browser API requires downloads permission. No file names or URLs are sent to NYOR. Owned IDs remain in extension storage.
+4. Turn protection off and verify downloads resume before disconnecting or removing the extension. If a server refuses resume or the browser is closed, check the download list manually. On app exit or stale heartbeat the companion requests resume. Disconnect removes registration values. Remove the extension separately.
 
-## Privacy and build
+## Updates and tests
 
-NYOR sends ICMP probes to your gateway, 1.1.1.1 and 8.8.8.8 about once per second, including while minimized. Timeout defaults to 850 ms. Game detection reads process names locally. No telemetry. Settings live under %LOCALAPPDATA%\NYOR. Optional startup uses the current user's Run key. Managed downloads contact the supplied URL and HTTPS redirects.
+NYOR checks the GitHub raw release.txt at startup and every six hours unless disabled. Check now displays release notes. Install and reopen downloads the EXE after your click, checks SHA-256 and assembly version against the same GitHub repository, and replaces NYOR.exe with a backup. The app attempts rollback on immediate exit. Keep the backup until launch is verified. The GitHub repository is the trust source. The checksum is not an independent publisher signature. The updater covers the desktop EXE only. For extension changes use the full ZIP and reload the companion.
 
-Run **src/build.cmd** on Windows 11 x64 with .NET Framework 4.8 and an interactive desktop. It builds NYOR.exe and runs the engine and UI checks. Use a clean test profile for default-value tests. The packaged build uses the Microsoft .NET Framework 4.8 reference assemblies. The workflow tests launch on Windows Server. Check appearance, tray integration, live probes and downloads on your Windows 11 PC.
+Run src/build.cmd on Windows x64 with .NET Framework 4.8 in a clean test account. Run node src/browser-test.js for simulated companion checks. The Windows workflow checks package integrity, launch, second launch, source build, profiles, navigation, transfer behavior and installer handoff.

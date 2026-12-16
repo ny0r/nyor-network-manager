@@ -7,7 +7,7 @@ class UiTests {
         var f=new Dashboard(false);
         f.Show();Application.DoEvents();
         var keys=f.Controls.OfType<Button>().ToDictionary(b=>b.Text);
-        var monitor=f.Controls.OfType<Panel>().Single(p=>p.Controls.Count>2);
+        var monitor=f.Controls.OfType<Panel>().Single(p=>p.Controls.OfType<Button>().Any(b=>b.Text=="Cloudflare"));
         var pick=monitor.Controls.OfType<Button>().ToDictionary(b=>b.Text);
         var probe=typeof(Dashboard).GetMethod("UpdateHealth",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
         monitor.Controls.OfType<CheckBox>().Single().Checked=false;
@@ -24,9 +24,19 @@ class UiTests {
         var input=f.Controls.OfType<TextBox>().First(t=>t.Text.Contains("dnplayer"));
         input.Text=System.Diagnostics.Process.GetCurrentProcess().ProcessName;
         if(!f.Controls.OfType<Label>().Any(l=>l.Text.Contains("20 Mbps limit")))throw new Exception("auto");
+        keys["Profiles"].PerformClick();
+        var profiles=f.Controls.OfType<Panel>().Single(p=>p.Controls.OfType<ComboBox>().Any());
+        profiles.Controls.OfType<ComboBox>().Single().Text=input.Text;
+        profiles.Controls.OfType<NumericUpDown>().Single().Value=7;
+        profiles.Controls.OfType<Button>().Single(b=>b.Text=="Save profile").PerformClick();
+        if(!f.Controls.OfType<Label>().Any(l=>l.Text.Contains("7 Mbps limit")))throw new Exception("profile rate");
+        profiles.Controls.OfType<Button>().Single(b=>b.Text=="Remove").PerformClick();
+        if(!f.Controls.OfType<Label>().Any(l=>l.Text.Contains("20 Mbps limit")))throw new Exception("default rate");
+        if(!Bridge.Valid(new[]{"Chrome","1","2","3"})||Bridge.Valid(new[]{"../bad","1","2","3"}))throw new Exception("host");
         input.Text="nonexistent_process_untitled";
         if(!f.Controls.OfType<Label>().Any(l=>l.Text.Contains("No limit")))throw new Exception("auto restore");
         keys["Gaming and files"].PerformClick();
+        foreach(var page in new[]{"Profiles","Bandwidth","Updates","Overview"}){keys[page].PerformClick();Application.DoEvents();}
         if(!monitor.Visible)throw new Exception("page navigation");
         f.ClientSize=new System.Drawing.Size(820,650);
         Application.DoEvents();

@@ -9,7 +9,7 @@ using System.Net.NetworkInformation;
 
 partial class Dashboard {
     static Color ink=Color.FromArgb(240,244,249),line=Color.FromArgb(44,49,60);
-    static Color[] colors={Color.FromArgb(103,242,201),Color.FromArgb(125,196,255),Color.FromArgb(194,164,255),Color.FromArgb(255,179,137)};
+    static Color[] colors={Color.FromArgb(103,242,201),Color.FromArgb(125,196,255),Color.FromArgb(194,164,255),Color.FromArgb(255,179,137),Color.LightPink,Color.Khaki,Color.Aquamarine,Color.YellowGreen,Color.Plum,Color.Coral,Color.LightSteelBlue,Color.Cyan};
     Comparison comparison=new Comparison();
     Button[] tabs=new Button[3];
     Button accent,compact;
@@ -75,15 +75,15 @@ partial class Dashboard {
         b.BackColor=active?mint:field;b.ForeColor=active?Color.Black:ink;
     }
     void SelectTarget(int index){
-        selected=index;
+        selected=index;Animate();
         foreach(var b in select)b.Invalidate();
         monitor.Invalidate();if(mini!=null)mini.Invalidate();
     }
     void ChangeGraph(int index){
-        graph=index;for(int i=0;i<3;i++)Style(tabs[i],i==graph);monitor.Invalidate();
+        graph=index;Animate();for(int i=0;i<3;i++)Style(tabs[i],i==graph);monitor.Invalidate();
     }
     void ApplyTheme(){
-        mint=colors[theme];accent.Text=new[]{"Mint","Sky","Violet","Peach"}[theme]+"  /  Color";
+        mint=colors[theme];card=Color.FromArgb(12+mint.R/28,14+mint.G/28,20+mint.B/28);NavStyle();accent.Text=new[]{"Mint","Sky","Violet","Peach","Rose","Gold","Lagoon","Lime","Orchid","Ember","Slate","Ice"}[theme]+"  /  Color";
         accent.ForeColor=mint;start.BackColor=mint;bar.BackColor=mint;detected.ForeColor=status.ForeColor=mint;
         foreach(var l in Controls.OfType<Label>())if(l.Text=="NYOR")l.ForeColor=mint;
         values[0].ForeColor=mint;
@@ -109,8 +109,7 @@ partial class Dashboard {
     void SetupMonitor(){
         targets[0]=Gateway();
         toggle=Btn("Gaming and files",0,0,153,delegate{
-            monitor.Visible=!monitor.Visible;toggle.Text=monitor.Visible?"Gaming and files":"Network health";
-            if(monitor.Visible)monitor.BringToFront();Invalidate(true);
+            Page(1);
         });
         compact=Btn("Compact",0,0,106,ShowMini);
         accent=Btn("",0,0,123,delegate{
@@ -154,7 +153,7 @@ partial class Dashboard {
     void Arrange(){
         if(saveNet==null || WindowState==FormWindowState.Minimized)return;
         int w=ClientSize.Width,h=ClientSize.Height;
-        monitor.SetBounds(0,60,w,h-123);int a=monitor.Height;
+        w-=150;monitor.SetBounds(150,60,w,h-123);foreach(var page in extra)if(page!=null)page.Bounds=monitor.Bounds;int a=monitor.Height;
         for(int i=0;i<3;i++){
             int x=24+i*(w-36)/3;
             select[i].SetBounds(x,39,24+(i+1)*(w-36)/3-x-12,132);
@@ -162,12 +161,12 @@ partial class Dashboard {
         }
         timeout.SetBounds(116,a-33,85,26);alerts.SetBounds(221,a-35,110,28);
         saveNet.SetBounds(w-146,a-38,122,34);
-        startup.Top=h-46;toggle.SetBounds(w-554,h-49,153,34);compact.SetBounds(w-391,h-49,106,34);
-        accent.SetBounds(w-275,h-49,108,34);hideBtn.SetBounds(w-157,h-49,64,34);exitBtn.SetBounds(w-87,h-49,64,34);
+        startup.Top=h-46;toggle.SetBounds(14,130,133,34);compact.SetBounds(14,375,133,34);
+        accent.SetBounds(14,421,133,34);w+=150;hideBtn.SetBounds(w-157,h-49,64,34);exitBtn.SetBounds(w-87,h-49,64,34);
         status.Left=w-385;
-        int column=(w-50)/5;
+        int column=(w-200)/5;
         for(int i=0;i<5;i++){
-            values[i].Left=metricLabels[i].Left=25+column*i;
+            values[i].Left=metricLabels[i].Left=175+column*i;
             values[i].Width=metricLabels[i].Width=column-3;
         }
         monitor.Invalidate(true);Invalidate();
@@ -181,7 +180,7 @@ partial class Dashboard {
         Tile(g,new Rectangle(24,179,w-48,h-272),card,line);
         Ink(g,titles[selected]+"    /    "+new[]{"Rolling loss","Ping","Jitter"}[graph],40,192,ink,17,true);
         Ink(g,"Last 5 min",w-374,196,muted,13);
-        DrawHistory(g,p,w,bottom);
+        var state=g.Save();g.SetClip(new Rectangle((int)(w*(1-reveal)),0,w,h));DrawHistory(g,p,w,bottom);g.Restore(state);
         Ink(g,"Last 60    "+p.LiveLost+" / "+p.Recent.Data.Count+" missed     •     5 min    "+p.WindowLost+" / "+p.History.Count+" missed",41,bottom+8,muted,13);
         Ink(g,"Session    "+p.Sent+" sent      "+p.Received+" received      "+p.Lost+" missed      "+p.Errors+" local errors",41,bottom+29,ink,14,true);
         Ink(g,"Both internet targets missed while router replied     "+comparison.Both+" / "+comparison.Count+" recent rounds",23,h-86,comparison.Both>0?amber:muted,14,true);
@@ -218,7 +217,7 @@ partial class Dashboard {
     class MiniForm:Form {public MiniForm(){DoubleBuffered=true;}}
     void ShowMini(){
         if(mini!=null){mini.Activate();return;}
-        var f=new MiniForm{Text="NYOR   /   Double-click to restore",TopMost=true,BackColor=Color.Black,FormBorderStyle=FormBorderStyle.FixedToolWindow,StartPosition=FormStartPosition.Manual,ClientSize=new Size(340,82)};
+        var f=new MiniForm{Text="NYOR   /   Double-click to restore",TopMost=true,BackColor=Color.Black,FormBorderStyle=FormBorderStyle.FixedToolWindow,StartPosition=FormStartPosition.Manual,ClientSize=new Size(355,108)};
         mini=f;var bounds=Screen.FromControl(this).WorkingArea;
         f.Location=new Point(bounds.Right-365,bounds.Top+34);
         f.Paint+=(o,e)=>{
@@ -227,8 +226,9 @@ partial class Dashboard {
             Ink(g,Delay(p)+"     "+ProbeStats.Percent(p.LiveLost,p.Recent.Data.Count)+" loss",166,7,ink,14,true);
             Ink(g,"Down  "+values[0].Text+"      Up  "+values[1].Text,11,32,muted,14);
             Ink(g,status.Text,11,56,mint,13,true);
+            Ink(g,activeGame==null?"Click to cycle targets":activeGame+"   "+gameClock.Elapsed.ToString(@"hh\:mm\:ss"),11,80,ink,13);
         };
-        f.DoubleClick+=delegate{f.Close();};
+        f.Click+=delegate{SelectTarget((selected+1)%3);};f.DoubleClick+=delegate{f.Close();};
         f.FormClosed+=delegate{mini=null;if(!exiting)Reveal();};
         f.Show();Dark(f);Hide();
     }

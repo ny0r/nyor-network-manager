@@ -1,0 +1,9 @@
+1.3.0.0
+c3e941370fb471ddda340d63298e122433d5326845549ede80a2ceee32d8f3a7
+NYOR 1.3.0
+• Sidebar, twelve dark colors, saved charts and compact target switching
+• Process profiles with session stats and managed download limits
+• Optional Brave and Chrome companion for pause and resume
+• GitHub update checks, download progress and automatic reopening
+
+Use the complete ZIP for first installation and browser setup.

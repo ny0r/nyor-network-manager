@@ -1,4 +1,4 @@
-NYOR 1.2.1  |  Windows 11
+NYOR 1.3.0  |  Windows 11
 Humanon una ang download, dayon right-click sa NYOR tray icon ug pilia ang Exit.
 I-extract ang ZIP ug ilisi ang NYOR.exe sa daang folder. I-backup ang daang EXE.
 Magpabilin ang saved settings. Dili kinahanglan ang administrator.
@@ -11,3 +11,11 @@ Click Mint / Color aron mag-ilis sa kolor. Sa Gaming and files, ang speed
 limit para ra sa files nga gisugdan sulod sa NYOR. Wala kini mag-usab sa router.
 
 Unsigned ang EXE. Tan-awa ang README.md para sa build ug test instructions.
+
+Sa Profiles, pilia ang dnplayer ug i-save ang Mbps para sa NYOR downloads.
+Para sa Brave o Chrome, adto sa Bandwidth ug i-click ang Register.
+Sa brave://extensions o chrome://extensions, i-on ang Developer mode.
+Pilia ang Load unpacked ug ang extension folder gikan sa ZIP.
+I-check ang Pause browser downloads sa Bandwidth. Sulayi ang Gaming ug Normal.
+Ayaw tangtanga ang extension hangtod maka-resume ang downloads.
+Sa Updates, pwede i-off ang automatic checks. Ikaw ang mopili kung kanus-a i-install.

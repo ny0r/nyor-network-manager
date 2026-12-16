@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 using Microsoft.Win32;
 using System.Reflection;
 [assembly:AssemblyTitle("NYOR Network Manager")]
-[assembly:AssemblyVersion("1.2.1.0")]
+[assembly:AssemblyVersion("1.3.0.0")]
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 partial class Dashboard:Form {
     static Color mint=Color.FromArgb(103,242,201),lilac=Color.FromArgb(184,166,255),
@@ -57,7 +57,7 @@ partial class Dashboard:Form {
         }}catch{return -2;}
     }
     void UpdateHealth(int[] results){
-        comparison.Add(results);var events=new List<string>();
+        GameSample(results[1]);comparison.Add(results);var events=new List<string>();
         long now=session.ElapsedMilliseconds;
         for(int i=0;i<3;i++)if(probes[i].Add(now,results[i]))events.Add(titles[i]);
         if(events.Count>0){
@@ -96,7 +96,7 @@ partial class Dashboard:Form {
     }
     void Warn(string msg){MessageBox.Show(this,msg,"NYOR",MessageBoxButtons.OK,MessageBoxIcon.Information);}
     public Dashboard(bool hidden){
-        Text="NYOR  •  Network Manager  1.2.1";
+        Text="NYOR  •  Network Manager  1.3.0";
         BackColor=Color.Black; ForeColor=Color.White;Font=Face(14);
         AutoScaleMode=AutoScaleMode.None;DoubleBuffered=true;
         FormBorderStyle=FormBorderStyle.Sizable;MaximizeBox=true;
@@ -136,7 +136,7 @@ partial class Dashboard:Form {
         cap.ValueChanged+=(a,e)=>ApplyMode();
         games.TextChanged+=(a,e)=>Scan();
         TextAt("Managed download",25,428,320,35,Color.White,20,true);
-        TextAt("Only files started here follow the gaming limit. Paste a direct HTTPS link.",25,464,770,25,muted,14);
+        TextAt("The Mbps limit applies to NYOR downloads. Paste a direct HTTPS link.",25,464,770,25,muted,14);
         link=Box(25,497,522);
         start=Btn("Save as…",557,492,89,Download);
         start.BackColor=mint;start.ForeColor=Color.Black;
@@ -163,22 +163,26 @@ partial class Dashboard:Form {
         tray=new NotifyIcon{Icon=Icon,Text="NYOR",ContextMenuStrip=menu,Visible=true};
         tray.DoubleClick+=delegate{Reveal();};
         FormClosing+=(o,e)=>{
+            if(installing&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;return;}
             if(!exiting && e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();return;}
-            exiting=true;timer.Stop();if(mini!=null)mini.Close();tips.Dispose();if(job!=null)job.Stop();tray.Visible=false;tray.Dispose();
+            exiting=true;StopStudio();timer.Stop();if(mini!=null)mini.Close();tips.Dispose();if(job!=null)job.Stop();tray.Visible=false;tray.Dispose();
         };
         Shown+=delegate{Dark(this);if(hidden)Hide();};
+        ClientSize=new Size(970,650);MinimumSize=Size;
+        foreach(Control item in Controls)if(item.Top>=60 && item.Top<590)item.Left+=150;
         Resize+=delegate{if(WindowState==FormWindowState.Minimized)Hide();else Arrange();};
         foreach(Control c in Controls){
             if(c==hideBtn||c==exitBtn||c==status||c==startup)continue;
             if(c.Top<60)continue;
             if(c==games||c==link||c==progress||c==detected)c.Anchor=AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Top;
-            else if(c.Left>440 && c.Top>150)c.Anchor=AnchorStyles.Right|AnchorStyles.Top;
+            else if(c.Left>590 && c.Top>150)c.Anchor=AnchorStyles.Right|AnchorStyles.Top;
         }
-        ClientSize=new Size(960,678);
-        SetupMonitor();SetMode(0);timer.Tick+=delegate{Tick();};timer.Start();
+        ClientSize=new Size(1110,690);
+        SetupMonitor();SetupStudio();SetMode(0);timer.Tick+=delegate{Tick();};timer.Start();
     }
     void Reveal(){if(mini!=null){mini.Close();return;}WindowState=FormWindowState.Normal;Show();Activate();}
     void Quit(){
+        if(installing)return;
         if(job!=null){
             if(MessageBox.Show("Cancel the current download and exit?","NYOR",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
             exiting=true;job.Stop();return;
@@ -201,10 +205,12 @@ partial class Dashboard:Form {
         var names=new List<string>();
         try{foreach(var p in Process.GetProcesses())using(p){try{names.Add(p.ProcessName);}catch{}}}
         catch{playing=null;ApplyMode();detected.Text="Process scan unavailable. Select Gaming manually.";return;}
-        playing=Mode.Match(games.Text,names);ApplyMode();
+        running=names;playing=Mode.Match(string.Join(",",profiles.Keys),names)??Mode.Match(games.Text,names);ApplyMode();
     }
     void ApplyMode(){
-        int rate=Mode.Limit(mode,playing,(int)cap.Value);
+        int custom;
+        int rate=Mode.Limit(mode,playing,playing!=null&&profiles.TryGetValue(playing,out custom)?custom:(int)cap.Value);
+        TrackGame(rate);
         if(job!=null)job.Rate=rate;
         string state=rate>0?"GAMING   /   "+rate+" Mbps limit":"NORMAL   /   No limit";
         if(status.Text!=state){status.Text=state;tray.Text="NYOR   "+state;}
@@ -237,12 +243,12 @@ partial class Dashboard:Form {
         if(busy||exiting)return;
         busy=true;
         try{
-            Scan();
+            Scan();RefreshStudio();
             try{Measure();}catch{values[0].Text=values[1].Text="—";}
             if(job!=null){
                 long bytes=System.Threading.Interlocked.Read(ref job.Bytes),total=System.Threading.Interlocked.Read(ref job.Total);
                 progress.Text=(job.Paused?"Paused":"Downloading")+"    "+(bytes/1e6).ToString("0.0")+" MB"+(total>0?"  /  "+(total/1e6).ToString("0.0")+" MB":"");
-                bar.Width=total>0?(int)Math.Min(ClientSize.Width-50,(ClientSize.Width-50.0)*bytes/total):0;
+                bar.Width=total>0?(int)Math.Min(ClientSize.Width-200,(ClientSize.Width-200.0)*bytes/total):0;
             }
             if(string.IsNullOrEmpty(targets[0]) && session.ElapsedMilliseconds>=10000 && session.Elapsed.Seconds%10==0)targets[0]=Gateway();
             int wait=(int)timeout.Value;
@@ -252,7 +258,7 @@ partial class Dashboard:Form {
     }
     protected override void OnPaint(PaintEventArgs e){
         base.OnPaint(e);var g=e.Graphics;
-        int w=ClientSize.Width;
+        int w=ClientSize.Width-150;g.TranslateTransform(150,0);
         if(monitor.Visible)return;
         Tile(g,new Rectangle(25,133,w-50,96),card,line);
         using(var pen=new Pen(field)){
@@ -282,7 +288,7 @@ partial class Dashboard:Form {
             progress.Text="Connecting…";
             try{
                 await Task.Run(()=>t.Fetch(uri,dest));
-                bar.Width=ClientSize.Width-50;progress.Text="Saved    "+Path.GetFileName(dest);link.Clear();
+                bar.Width=ClientSize.Width-200;progress.Text="Saved    "+Path.GetFileName(dest);link.Clear();
             }catch(Exception ex){progress.Text=t.Cancel?"Cancelled":"Stopped    "+ex.Message;bar.Width=0;}
             finally{
                 job=null;link.Enabled=start.Enabled=true;pause.Enabled=stop.Enabled=false;pause.Text="Pause";
@@ -295,13 +301,14 @@ partial class Dashboard:Form {
         try{
             string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"NYOR");
             Directory.CreateDirectory(dir);
-            File.WriteAllText(Path.Combine(dir,"startup.log"),DateTime.Now.ToString("s")+"   NYOR 1.2.1\r\n"+e.ToString());
+            File.WriteAllText(Path.Combine(dir,"startup.log"),DateTime.Now.ToString("s")+"   NYOR 1.3.0\r\n"+e.ToString());
             detail+="\r\n\r\nDetails saved in %LOCALAPPDATA%\\NYOR\\startup.log";
         }catch{}
-        MessageBox.Show(detail,"NYOR 1.2.1 could not start",MessageBoxButtons.OK,MessageBoxIcon.Error);
+        MessageBox.Show(detail,"NYOR 1.3.0 could not start",MessageBoxButtons.OK,MessageBoxIcon.Error);
     }
     [STAThread] static void Main(string[] args){
-        try{Launch(args);}catch(Exception ex){StartupError(ex);Environment.ExitCode=1;}
+        if(Bridge.Run(args))return;
+        try{if(!FinishUpdate(args))Launch(args);}catch(Exception ex){StartupError(ex);Environment.ExitCode=1;}
     }
     static void Launch(string[] args){
         bool first;
@@ -313,7 +320,7 @@ partial class Dashboard:Form {
                 if(windows)try{
                     using(var ev=System.Threading.EventWaitHandle.OpenExisting(signal)){ev.Set();return;}
                 }catch(System.Threading.WaitHandleCannotBeOpenedException){}
-                MessageBox.Show("An earlier NYOR is running. Right-click its tray icon and choose Exit before opening 1.2.1.","NYOR");return;
+                MessageBox.Show("An earlier NYOR is running. Right-click its tray icon and choose Exit before opening 1.3.0.","NYOR");return;
             }
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
             System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;

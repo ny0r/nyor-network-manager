@@ -41,7 +41,10 @@ partial class Dashboard {
     static void Tile(Graphics g,Rectangle rect,Color fill,Color edge,int rad=12){
         g.SmoothingMode=SmoothingMode.AntiAlias;
         using(var p=Shape(rect,rad))using(var brush=new SolidBrush(fill))using(var pen=new Pen(edge)){
-            g.FillPath(brush,p);g.DrawPath(pen,p);
+            if(gradients&&fill.A==255&&fill.GetBrightness()<.22f){
+                using(var gradient=new LinearGradientBrush(rect,Color.FromArgb(fill.R+10,fill.G+10,fill.B+15),fill,35f))g.FillPath(gradient,p);
+            }else g.FillPath(brush,p);
+            g.DrawPath(pen,p);
         }
     }
     static void Ink(Graphics g,string s,int x,int y,Color col,int size=14,bool heavy=false){
@@ -83,8 +86,8 @@ partial class Dashboard {
         graph=index;Animate();for(int i=0;i<3;i++)Style(tabs[i],i==graph);monitor.Invalidate();
     }
     void ApplyTheme(){
-        mint=colors[theme];card=Color.FromArgb(12+mint.R/28,14+mint.G/28,20+mint.B/28);NavStyle();accent.Text=new[]{"Mint","Sky","Violet","Peach","Rose","Gold","Lagoon","Lime","Orchid","Ember","Slate","Ice"}[theme]+"  /  Color";
-        accent.ForeColor=mint;start.BackColor=mint;bar.BackColor=mint;detected.ForeColor=status.ForeColor=mint;
+        mint=Get("custom")!=0?Color.FromArgb(Get("custom")):colors[theme];card=Color.FromArgb(12+mint.R/28,14+mint.G/28,20+mint.B/28);NavStyle();accent.Text=new[]{"Mint","Sky","Violet","Peach","Rose","Gold","Lagoon","Lime","Orchid","Ember","Slate","Ice"}[theme]+"  /  Color";
+        if(Get("custom")!=0)accent.Text="Custom";accent.ForeColor=mint;start.BackColor=mint;bar.BackColor=mint;detected.ForeColor=status.ForeColor=mint;
         foreach(var l in Controls.OfType<Label>())if(l.Text=="NYOR")l.ForeColor=mint;
         values[0].ForeColor=mint;
         for(int i=0;i<3;i++)Style(modes[i],mode==i);
@@ -100,7 +103,7 @@ partial class Dashboard {
         Ink(g,p.Health,w-81,12,state,13,true);
         Ink(g,targets[i]==""?"No gateway":targets[i],15,33,muted,12);
         Ink(g,Delay(p),14,53,p.Spike?amber:ink,24,true);
-        if(p.History.Count>1){
+        if(!On("clean")&&p.History.Count>1){
             int first=Math.Max(0,p.History.Count-26),end=w-135;
             double high=Math.Max(20,p.History.Skip(first).Max(v=>v.Ms));
             using(var pen=new Pen(active?mint:muted,1.5f)){
@@ -125,7 +128,7 @@ partial class Dashboard {
         });
         compact=Btn("Compact",0,0,106,ShowMini);
         accent=Btn("",0,0,123,delegate{
-            theme=(theme+1)%colors.Length;ApplyTheme();
+            options.Remove("custom");Persist();theme=(theme+1)%colors.Length;ApplyTheme();
             try{Directory.CreateDirectory(Path.GetDirectoryName(config));File.WriteAllText(uiFile,theme.ToString());}
             catch(Exception ex){Warn(ex.Message);}
         });
@@ -146,7 +149,7 @@ partial class Dashboard {
         saveNet=Btn("Save prefs",0,0,118,delegate{
             try{
                 Directory.CreateDirectory(Path.GetDirectoryName(config));
-                File.WriteAllLines(prefs,new[]{timeout.Value.ToString(),alerts.Checked.ToString()});
+                SafeWrite(prefs,new[]{timeout.Value.ToString(),alerts.Checked.ToString()});
                 lastNote="Monitoring preferences saved";monitor.Invalidate();
             }catch(Exception ex){Warn(ex.Message);}
         });monitor.Controls.Add(saveNet);
@@ -173,8 +176,8 @@ partial class Dashboard {
         }
         timeout.SetBounds(116,a-33,85,26);alerts.SetBounds(221,a-35,110,28);
         saveNet.SetBounds(w-146,a-38,122,34);
-        startup.Top=h-46;toggle.SetBounds(14,127,133,34);compact.SetBounds(14,411,133,34);
-        accent.SetBounds(14,454,133,34);w+=150;hideBtn.SetBounds(w-157,h-49,64,34);exitBtn.SetBounds(w-87,h-49,64,34);
+        startup.Top=h-46;toggle.SetBounds(14,116,133,34);compact.SetBounds(14,500,133,34);
+        accent.SetBounds(14,536,133,34);w+=150;hideBtn.SetBounds(w-157,h-49,64,34);exitBtn.SetBounds(w-87,h-49,64,34);
         status.Left=w-385;
         int column=(w-200)/5;
         for(int i=0;i<5;i++){

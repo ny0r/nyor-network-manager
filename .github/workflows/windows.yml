@@ -50,8 +50,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           mkdir upgrade | Out-Null
           $helper = "upgrade/NYOR.Update.$([guid]::NewGuid().ToString('N')).exe"
-          (Get-Content src/App.cs -Raw -Encoding UTF8).Replace('1.5.0.0','1.4.0.0') | Set-Content upgrade/App.cs -Encoding UTF8
-          & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /codepage:65001 /target:winexe /resource:src\nyor.ico,nyor.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:upgrade\NYOR.exe upgrade\App.cs src\Design.cs src\Engine.cs src\Updates.cs src\Studio.cs src\Browser.cs
+          (Get-Content src/App.cs -Raw -Encoding UTF8).Replace('1.6.0.0','1.5.0.0') | Set-Content upgrade/App.cs -Encoding UTF8
+          & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /codepage:65001 /target:winexe /resource:src\nyor.ico,nyor.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:upgrade\NYOR.exe upgrade\App.cs src\Design.cs src\Engine.cs src\Updates.cs src\Studio.cs src\Browser.cs src\Pro.cs src\Reports.cs
           if ($LASTEXITCODE) {throw 'Build failed'}
           Copy-Item upgrade/NYOR.exe $helper
           Copy-Item downloads/NYOR.exe "$helper.pending"
@@ -59,13 +59,13 @@ jobs:
           $proc = Start-Process $helper -ArgumentList "--finish-update 2147483646 $sha" -PassThru
           if (!$proc.WaitForExit(18000) -or $proc.ExitCode -ne 0) {throw 'Installer failed'}
           $app = Get-Process NYOR | Where-Object Path -eq (Resolve-Path upgrade/NYOR.exe).Path
-          if (!$app -or $app.MainWindowTitle -notlike '*Network Manager*1.5.0*') {throw 'Reopen failed'}
+          if (!$app -or $app.MainWindowTitle -notlike '*Network Manager*1.6.0*') {throw 'Reopen failed'}
           $app.Kill(); $app.WaitForExit()
-      - name: Upgrade from packaged 1.4.0
+      - name: Upgrade from packaged 1.5.0
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          Expand-Archive downloads/NYOR-Network-Manager-v1.4.0.zip -DestinationPath previous
+          Expand-Archive downloads/NYOR-Network-Manager-v1.5.0.zip -DestinationPath previous
           $helper = "previous/NYOR.Update.$([guid]::NewGuid().ToString('N')).exe"
           Copy-Item previous/NYOR.exe $helper
           Copy-Item downloads/NYOR.exe "$helper.pending"
@@ -73,5 +73,5 @@ jobs:
           $proc = Start-Process $helper -ArgumentList "--finish-update 2147483646 $sha" -PassThru
           if (!$proc.WaitForExit(20000) -or $proc.ExitCode -ne 0) {throw 'Upgrade failed'}
           $app = Get-Process NYOR | Where-Object Path -eq (Resolve-Path previous/NYOR.exe).Path
-          if (!$app -or $app.MainWindowTitle -notlike '*Network Manager*1.5.0*') {throw 'Old client handoff failed'}
+          if (!$app -or $app.MainWindowTitle -notlike '*Network Manager*1.6.0*') {throw 'Old client handoff failed'}
           $app.Kill(); $app.WaitForExit()

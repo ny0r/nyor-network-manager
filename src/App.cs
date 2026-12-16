@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 using Microsoft.Win32;
 using System.Reflection;
 [assembly:AssemblyTitle("NYOR Network Manager")]
-[assembly:AssemblyVersion("1.5.0.0")]
+[assembly:AssemblyVersion("1.6.0.0")]
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 partial class Dashboard:Form {
     static Color mint=Color.FromArgb(103,242,201),lilac=Color.FromArgb(184,166,255),
@@ -60,10 +60,11 @@ partial class Dashboard:Form {
         comparison.Add(results);var events=new List<string>();
         long now=session.ElapsedMilliseconds;
         for(int i=0;i<3;i++)if(probes[i].Add(now,results[i]))events.Add(titles[i]);
-        BrowserProbe(results[1]);GameSample(results[1]);
+        Diagnose(results);BrowserProbe(results[1]);GameSample(results[1]);
         if(events.Count>0){
             lastNote=DateTime.Now.ToString("HH:mm:ss")+"    Repeated missed replies    "+string.Join(", ",events);
-            if(alerts.Checked)try{tray.ShowBalloonTip(5000,"NYOR network check",lastNote,ToolTipIcon.Warning);}catch(InvalidOperationException){}
+            if(alerts.Checked&&!On("quiet")&&On("audio"))PlaySound();
+            if(alerts.Checked&&!On("quiet"))try{tray.ShowBalloonTip(5000,"NYOR network check",lastNote,ToolTipIcon.Warning);}catch(InvalidOperationException){}
         }
         var p=probes[1];int ms=p.Last;
         values[2].Text=ms==-2?"—":ms<0?"Miss":ms+" ms";
@@ -97,7 +98,7 @@ partial class Dashboard:Form {
     }
     void Warn(string msg){MessageBox.Show(this,msg,"NYOR",MessageBoxButtons.OK,MessageBoxIcon.Information);}
     public Dashboard(bool hidden){
-        Text="NYOR  •  Network Manager  1.5.0";
+        Text="NYOR  •  Network Manager  1.6.0  •  Professional Gaming Edition";
         BackColor=Color.Black; ForeColor=Color.White;Font=Face(14);
         AutoScaleMode=AutoScaleMode.None;DoubleBuffered=true;
         FormBorderStyle=FormBorderStyle.Sizable;MaximizeBox=true;
@@ -165,7 +166,7 @@ partial class Dashboard:Form {
         tray.DoubleClick+=delegate{Reveal();};
         FormClosing+=(o,e)=>{
             if(installing&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;return;}
-            if(!exiting && e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();return;}
+            if(!restoring && !exiting && e.CloseReason==CloseReason.UserClosing){e.Cancel=true;Hide();return;}
             exiting=true;StopStudio();timer.Stop();if(mini!=null)mini.Close();tips.Dispose();if(job!=null)job.Stop();tray.Visible=false;tray.Dispose();
         };
         Shown+=delegate{Dark(this);if(hidden)Hide();};
@@ -193,7 +194,7 @@ partial class Dashboard:Form {
     void SavePrefs(){
         try{
             Directory.CreateDirectory(Path.GetDirectoryName(config));
-            File.WriteAllLines(config,new[]{games.Text,cap.Value.ToString()});Scan();
+            SafeWrite(config,new[]{games.Text,cap.Value.ToString()});Scan();
             Warn("Saved on this PC. NYOR starts in Auto mode.");
         }catch(Exception ex){Warn(ex.Message);}
     }
@@ -203,10 +204,15 @@ partial class Dashboard:Form {
         Scan();
     }
     long scanDue;
-    void Scan(){
+    static List<string> Processes(){
         var names=new List<string>();
         try{foreach(var p in Process.GetProcesses())using(p){try{names.Add(p.ProcessName);}catch{}}}
-        catch{playing=null;ApplyMode();detected.Text="Process scan unavailable. Select Gaming manually.";return;}
+        catch{return null;}
+        return names;
+    }
+    void Scan(){MatchProcesses(Processes());}
+    void MatchProcesses(List<string> names){
+        if(names==null){playing=null;ApplyMode();detected.Text="Process scan unavailable. Select Gaming manually.";return;}
         running=names;playing=Mode.Match(string.Join(",",profiles.Keys),names)??Mode.Match(games.Text,names);ApplyMode();
     }
     void ApplyMode(){
@@ -216,7 +222,9 @@ partial class Dashboard:Form {
         if(job!=null)job.Rate=rate;
         string state=rate>0?"GAMING   /   "+rate+" Mbps limit":"NORMAL   /   No limit";
         if(status.Text!=state){status.Text=state;tray.Text="NYOR   "+state;}
-        detected.Text=(mode==0?"Auto   •   ":"Manual   •   ")+(playing==null?"No matching game running":"Detected "+playing);
+        int instances=running.Count(n=>string.Equals(n,"dnplayer",StringComparison.OrdinalIgnoreCase));
+        int engines=running.Count(n=>n.Equals("Ld9BoxHeadless",StringComparison.OrdinalIgnoreCase)||n.Equals("LdVBoxHeadless",StringComparison.OrdinalIgnoreCase));
+        detected.Text=(mode==0?"Auto   •   ":"Manual   •   ")+(playing==null?"No matching game running":"Detected "+playing)+(instances+engines>0?"    /    LDPlayer processes "+instances+"    Engines "+engines:"");
     }
     void Measure(){
         long rx=0,tx=0;int count=0;
@@ -232,20 +240,26 @@ partial class Dashboard:Form {
                 }
             }catch(NetworkInformationException){}
         }
-        previous=current;
+        previous=current;if(activeGame!=null){gameRx+=rx;gameTx+=tx;}
         for(int i=0;i<2;i++){
             var data=i==0?down:up;
             float rate=(float)((i==0?rx:tx)*8.0/1e6/Math.Max(.01,elapsed));
             values[i].Text=count==0?"—":rate.ToString("0.0")+" Mbps";
             data.Add(rate);if(data.Count>60)data.RemoveAt(0);
         }
-        if(Visible && !monitor.Visible)Invalidate(new Rectangle(20,132,ClientSize.Width-40,99));
+        if(Visible && this.current==1)Invalidate(new Rectangle(20,132,ClientSize.Width-40,99));
     }
+
     async void Tick(){
         if(busy||exiting)return;
         busy=true;
         try{
-            if(session.ElapsedMilliseconds>=scanDue){Scan();scanDue=session.ElapsedMilliseconds+2000;}RefreshStudio();
+            if(session.ElapsedMilliseconds>=scanDue){
+                var names=await Task.Run(()=>Processes());
+                if(exiting||IsDisposed)return;
+                MatchProcesses(names);scanDue=session.ElapsedMilliseconds+2000;
+            }
+            RefreshStudio();
             try{Measure();}catch{values[0].Text=values[1].Text="—";}
             if(job!=null){
                 long bytes=System.Threading.Interlocked.Read(ref job.Bytes),total=System.Threading.Interlocked.Read(ref job.Total);
@@ -261,7 +275,7 @@ partial class Dashboard:Form {
     protected override void OnPaint(PaintEventArgs e){
         base.OnPaint(e);var g=e.Graphics;
         int w=ClientSize.Width-150;g.TranslateTransform(150,0);
-        if(monitor.Visible)return;
+        if(current!=1)return;
         Tile(g,new Rectangle(25,133,w-50,96),card,line);
         using(var pen=new Pen(field)){
             foreach(int y in new[]{157,181,205,264,417,588})g.DrawLine(pen,25,y,w-25,y);
@@ -303,10 +317,10 @@ partial class Dashboard:Form {
         try{
             string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"NYOR");
             Directory.CreateDirectory(dir);
-            File.WriteAllText(Path.Combine(dir,"startup.log"),DateTime.Now.ToString("s")+"   NYOR 1.5.0\r\n"+e.ToString());
+            File.WriteAllText(Path.Combine(dir,"startup.log"),DateTime.Now.ToString("s")+"   NYOR 1.6.0\r\n"+e.ToString());
             detail+="\r\n\r\nDetails saved in %LOCALAPPDATA%\\NYOR\\startup.log";
         }catch{}
-        MessageBox.Show(detail,"NYOR 1.5.0 could not start",MessageBoxButtons.OK,MessageBoxIcon.Error);
+        MessageBox.Show(detail,"NYOR 1.6.0 could not start",MessageBoxButtons.OK,MessageBoxIcon.Error);
     }
     [STAThread] static void Main(string[] args){
         if(Bridge.Run(args))return;
@@ -322,7 +336,7 @@ partial class Dashboard:Form {
                 if(windows)try{
                     using(var ev=System.Threading.EventWaitHandle.OpenExisting(signal)){ev.Set();return;}
                 }catch(System.Threading.WaitHandleCannotBeOpenedException){}
-                MessageBox.Show("An earlier NYOR is running. Right-click its tray icon and choose Exit before opening 1.5.0.","NYOR");return;
+                MessageBox.Show("An earlier NYOR is running. Right-click its tray icon and choose Exit before opening 1.6.0.","NYOR");return;
             }
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
             System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;

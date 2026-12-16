@@ -14,6 +14,15 @@ class UiTests {
         for(int k=0;k<60;k++)probe.Invoke(f,new object[]{new int[]{0,k==10?-1:11,15}});
         foreach(string label in new[]{"Router","Google","Cloudflare"})pick[label].PerformClick();
         Application.DoEvents();
+        keys["Diagnostics"].PerformClick();
+        var diag=f.Controls.OfType<Panel>().Single(p=>p.Visible&&p.Controls.OfType<Button>().Any(b=>b.Text=="Start test"));
+        diag.Controls.OfType<Button>().First(b=>b.Text=="Start test").PerformClick();
+        var load=typeof(Dashboard).GetMethod("TestLoad",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
+        for(int k=0;k<20;k++)load.Invoke(f,new object[]{k<10?12:42,k<10?0.0:60.0});
+        if(!diag.Controls.OfType<Label>().Any(l=>l.Text.Contains("Change +30")))throw new Exception("load test");
+        keys["Appearance"].PerformClick();
+        var appearance=f.Controls.OfType<Panel>().First(p=>p.Controls.OfType<CheckBox>().Any(c=>c.Text=="Click through"));
+        foreach(var c in appearance.Controls.OfType<CheckBox>()){c.Checked=true;c.Checked=false;}
         keys["Bandwidth"].PerformClick();
         var panel=f.Controls.OfType<Panel>().Single(p=>p.Visible&&p.Controls.OfType<CheckBox>().Count()==3);
         var adapt=panel.Controls.OfType<CheckBox>().Single(c=>c.Text=="Adjust target with ping");
@@ -25,6 +34,10 @@ class UiTests {
         if(!f.Controls.OfType<Label>().Any(l=>l.Text.Contains("20 Mbps limit")))throw new Exception("gaming");
         System.Threading.Thread.Sleep(1100);
         keys["Normal"].PerformClick();
+        keys["Analytics"].PerformClick();
+        var analytics=f.Controls.OfType<Panel>().First(p=>p.Controls.OfType<Button>().Any(b=>b.Text=="Export CSV"));
+        foreach(var b in analytics.Controls.OfType<Button>().Where(b=>b.Text.Contains("days")||b.Text=="Today"))b.PerformClick();
+        if(analytics.Controls.OfType<ListBox>().Single().Items.Count==0)throw new Exception("analytics");
         keys["History"].PerformClick();
         if(!f.Controls.OfType<Panel>().Where(p=>p.Visible).SelectMany(p=>p.Controls.OfType<ListBox>()).Any(l=>l.Items.Count>0))throw new Exception("history");
         keys["Overlay"].PerformClick();Application.DoEvents();
@@ -48,7 +61,7 @@ class UiTests {
         input.Text="nonexistent_process_untitled";
         if(!f.Controls.OfType<Label>().Any(l=>l.Text.Contains("No limit")))throw new Exception("auto restore");
         keys["Gaming and files"].PerformClick();
-        foreach(var page in new[]{"Profiles","Bandwidth","Updates","Overview"}){keys[page].PerformClick();Application.DoEvents();}
+        foreach(var page in new[]{"Profiles","Bandwidth","Updates","Alerts","Appearance","Analytics","Diagnostics","Overview"}){keys[page].PerformClick();Application.DoEvents();}
         if(!monitor.Visible)throw new Exception("page navigation");
         f.ClientSize=new System.Drawing.Size(820,650);
         Application.DoEvents();

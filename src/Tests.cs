@@ -7,6 +7,27 @@ using System.Linq;
 class Tests {
     static void Check(bool valid,string name){if(!valid)throw new Exception(name);Console.WriteLine("OK   "+name);}
     static void Main(){
+        var state=new LinkCheck();
+        for(int k=0;k<5;k++)state.Observe(new[]{0,-2,-1},80);
+        Check(!state.Offline,"Local errors do not trigger disconnect");
+        for(int k=0;k<3;k++)state.Observe(new[]{0,-1,-1},80);
+        Check(state.Offline,"Repeated external failures");
+        state.Observe(new[]{0,17,14},80);Check(state.Offline,"Recovery requires confirmation");
+        state.Observe(new[]{0,18,15},80);Check(!state.Offline,"Recovered connectivity");
+        var log=new MatchLog{At=DateTime.Now,Name="=test,game",Sent=10,Lost=1,Down=7000000000,Sum=180,Pairs=2,Changes=3};
+        var copy=MatchLog.Read(log.Save());
+        Check(copy.Down==log.Down&&copy.Csv().Contains("'=test,game")&&copy.Csv().Contains("20.0,1.5"),"CSV quoting, spreadsheet guard, jitter and large byte totals");
+        Check(MatchLog.Read("corrupted")==null,"Damaged row skipped");
+        var quality=new ProbeStats();
+        Check(LinkCheck.Score(quality)==-1,"Quality waits for samples");
+        for(int k=0;k<15;k++)quality.Add(k*1000,12);
+        Check(LinkCheck.Score(quality)==100,"Stable quality");
+        for(int k=0;k<10;k++)quality.Add((k+15)*1000,-1);
+        Check(LinkCheck.Score(quality)==0,"Score lower bound");
+        var tuned=new PingPacing{Threshold=10};
+        for(int k=0;k<10;k++)tuned.Observe(10,false,false,true);
+        for(int k=0;k<3;k++)tuned.Observe(21,true,false,true);
+        Check(tuned.Target(40)==30,"Custom sensitivity and browser rate");
         var adaptive=new PingPacing();
         for(int i=0;i<10;i++)adaptive.Observe(i==0?90:12,false,false,false);
         Check(adaptive.Idle==12,"Outlier-resistant idle baseline");

@@ -24,7 +24,7 @@ partial class Dashboard {
     }
     void SetupUpdates(Panel p){
         Caption(p,"Software updates",0,23);
-        updateStatus=Caption(p,"NYOR 1.5.0     •     Ready to check GitHub",50);updateStatus.ForeColor=mint;
+        updateStatus=Caption(p,"NYOR 1.6.0     •     Ready to check GitHub",50);updateStatus.ForeColor=mint;
         var auto=new CheckBox{Checked=!File.Exists(Local("manual")),Text="Check GitHub at launch and every six hours"};
         auto.SetBounds(28,94,630,31);p.Controls.Add(auto);
         auto.CheckedChanged+=delegate{
@@ -34,7 +34,7 @@ partial class Dashboard {
         install=ActionAt(p,"Install and reopen",178,144,186,Install);install.Enabled=false;
         percent=new ProgressBar();percent.SetBounds(28,202,p.Width-56,8);p.Controls.Add(percent);
         Caption(p,"Release notes",228,20);
-        notes=new TextBox{Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,BackColor=card,ForeColor=ink,BorderStyle=BorderStyle.None,Text="1.5.0\r\n\r\nBrowser connection status and report age\r\nIdle and downloading latency comparison\r\nOptional ping-based browser pacing\r\nCompatible with your current companion"};
+        notes=new TextBox{Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,BackColor=card,ForeColor=ink,BorderStyle=BorderStyle.None,Text="1.6.0\r\n\r\nProfessional Gaming Edition\r\nDiagnostics, connection timeline and guided load test\r\nCustom overlay, alerts, themes, analytics and CSV export\r\nCompatible with your current companion"};
         notes.SetBounds(28,280,p.Width-56,p.Height-308);p.Controls.Add(notes);
         percent.Anchor=notes.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
         notes.Anchor|=AnchorStyles.Bottom;
@@ -71,8 +71,8 @@ partial class Dashboard {
             if(v>Assembly.GetExecutingAssembly().GetName().Version){
                 nextVersion=v;digest=lines[1].ToLowerInvariant();install.Enabled=true;
                 updateStatus.Text="NYOR "+v+" is available";nav[4].Text="Updates  •";
-                tray.ShowBalloonTip(5000,"NYOR",updateStatus.Text,ToolTipIcon.Info);
-            }else updateStatus.Text="Up to date     •     NYOR 1.5.0";
+                if(!On("quiet"))tray.ShowBalloonTip(5000,"NYOR",updateStatus.Text,ToolTipIcon.Info);
+            }else updateStatus.Text="Up to date     •     NYOR 1.6.0";
         }catch(Exception e){if(!exiting)updateStatus.Text="Check failed. "+e.Message;}
         finally{if(!exiting)check.Enabled=true;}
     }
@@ -85,7 +85,13 @@ partial class Dashboard {
         updateStatus.Text="Downloading NYOR "+nextVersion;
         try{
             if(new DriveInfo(Path.GetPathRoot(dir)).AvailableFreeSpace<40000000)throw new IOException("Free 40 MB before updating.");
-            var data=await Task.Run(()=>ReadFeed("NYOR.exe",16000000,n=>BeginInvoke((Action)(()=>percent.Value=n))));
+            byte[] data;
+            try{data=await Task.Run(()=>ReadFeed("NYOR.exe",16000000,n=>BeginInvoke((Action)(()=>percent.Value=n))));}
+            catch(WebException){
+                updateStatus.Text="Connection interrupted. Retrying once…";await Task.Delay(1800);
+                if(exiting)return;
+                data=await Task.Run(()=>ReadFeed("NYOR.exe",16000000,n=>BeginInvoke((Action)(()=>percent.Value=n))));
+            }
             using(var f=new FileStream(pending,FileMode.CreateNew))f.Write(data,0,data.Length);
             if(Hash(pending)!=digest||AssemblyName.GetAssemblyName(pending).Version!=nextVersion)throw new IOException("Version or SHA-256 mismatch.");
             if(activeGame!=null||job!=null)throw new IOException("Activity detected. Retry when idle.");

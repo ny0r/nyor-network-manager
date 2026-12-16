@@ -11,7 +11,7 @@ static class Bridge {
     static string manifest=Path.Combine(dir,"host.json");
     static string[] keys={@"Software\Google\Chrome\NativeMessagingHosts\com.nyor.downloads",@"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.nyor.downloads"};
     public static void Register(bool enabled){
-        string host=Path.Combine(dir,"NYOR.Host.1.5.0.exe");
+        string host=Path.Combine(dir,"NYOR.Host.1.6.0.exe");
         if(enabled&&!File.Exists(host))File.Copy(Application.ExecutablePath,host);
         if(enabled)File.WriteAllText(manifest,"{\"name\":\"com.nyor.downloads\",\"description\":\"NYOR download counters\",\"path\":\""+host.Replace("\\","\\\\")+"\",\"type\":\"stdio\",\"allowed_origins\":[\""+Origin+"\"]}");
         foreach(string name in keys)using(var k=Registry.CurrentUser.CreateSubKey(name)){
@@ -59,7 +59,8 @@ partial class Dashboard {
     readonly PingPacing pacing=new PingPacing();
     CheckBox adapt;
     Label comparisonText,limitText,helpText;
-    int BrowserTarget {get{return adapt.Checked&&smart.Checked&&protect.Checked?pacing.Target(targetRate):targetRate;}}
+    int BrowserBase {get{return targetRate>0&&Get("browser")>0?Get("browser"):targetRate;}}
+    int BrowserTarget {get{return adapt.Checked&&smart.Checked&&protect.Checked?pacing.Target(BrowserBase):BrowserBase;}}
     void ResetPacing(){
         budget.Reset();pacing.Release();lastBudget=session.ElapsedMilliseconds;
     }
@@ -76,7 +77,7 @@ partial class Dashboard {
             (pacing.IdleCount>=10&&pacing.BusyCount>=3?(pacing.Busy-pacing.Idle).ToString("+0;-0;0")+" ms":"Sampling…"):
             "Waiting for a browser report before comparing latency";
         string state=!linked?"Setup needed":!online?"No live companion":!protect.Checked?"Monitoring only":activeGame==null?"Ready for a game":
-            !smart.Checked?"Full pause requested":(budget.Holding?"Hold requested":"Flow")+"    /    "+BrowserTarget+" of "+targetRate+" Mbps";
+            !smart.Checked?"Full pause requested":(budget.Holding?"Hold requested":"Flow")+"    /    "+BrowserTarget+" of "+BrowserBase+" Mbps";
         limitText.Text=state;
         limitText.ForeColor=online?mint:muted;
         helpText.Text=!online?"Register once, then load the extension in Brave or Chrome. Reload it if reports stop.":
@@ -84,7 +85,7 @@ partial class Dashboard {
             !smart.Checked?"Full pause during Gaming. Normal resumes files paused by NYOR.":
             !adapt.Checked?"Smart pacing uses short pauses to aim for your game profile’s average rate.":
             pacing.IdleCount<10?"Collecting baseline. Leave browser downloads idle for 10 successful pings.":
-            "Three replies 25 ms above idle lower the target. Eight steady replies raise it again.";
+            "Three replies "+pacing.Threshold+" ms above idle lower the target. Eight steady replies raise it again.";
     }
     void SetupBrowser(Panel p){
         Caption(p,"Download activity",0,23);
@@ -142,7 +143,7 @@ partial class Dashboard {
     void ReadBrowser(){
         bool wasOnline=online;
         online=downloading=pausedByUs=false;
-        browserRate=0;
+        browserRate=0;appRates[1]=appRates[2]=0;
         for(int i=0;i<2;i++){
             var app=i==0?"Brave":"Chrome";var path=Local(app+".rates");
             string message="Waiting for companion";bool fresh=false;
@@ -154,7 +155,7 @@ partial class Dashboard {
                         double speed=int.Parse(data[1])/1000.0;
                         fresh=true;
                         if(age<4){
-                            online=true;browserRate+=speed;
+                            online=true;appRates[i+1]=speed;browserRate+=speed;
                             downloading|=int.Parse(data[2])>0&&speed>0;
                             pausedByUs|=int.Parse(data[3])>0||int.Parse(data[2])>0&&speed==0;
                         }

@@ -203,6 +203,7 @@ public class BrowserBudget {
 // Cloudflare replies classified by observed browser activity. Never infer game loss.
 public sealed class PingPacing {
     readonly List<int> idle=new List<int>(),busy=new List<int>();
+    public int Threshold=25;
     int elevated,stable,percent=100;
     public int Percent {get{return percent;}}
     public int IdleCount {get{return idle.Count;}}
@@ -226,8 +227,8 @@ public sealed class PingPacing {
         if(!downloading){Release();return;}
         if(!adapt||idle.Count<10)return;
         int difference=ms-Idle;
-        elevated=difference>=25?elevated+1:0;
-        stable=difference<=10?stable+1:0;
+        elevated=difference>=Threshold?elevated+1:0;
+        stable=difference<=Math.Min(10,Threshold/2)?stable+1:0;
         if(elevated>=3){percent=Math.Max(25,percent-25);elevated=0;}
         if(stable>=8){percent=Math.Min(100,percent+25);stable=0;}
     }

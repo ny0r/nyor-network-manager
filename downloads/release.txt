@@ -1,9 +1,12 @@
-1.5.0.0
-1c53a11b87b97d6b808321bb94763c638b77be7d955aa9a10b8a6b48dcb6ba24
-NYOR 1.5.0
-• Live browser status and report age
-• Compare idle and downloading Cloudflare ping
-• Optional Adjust target with ping in Bandwidth
-• Automatic recovery as ping settles
+1.6.0.0
+c5840b7f9a215b44da38378cba161790395f1e53b12270883492f9afd7eac685
+NYOR 1.6.0 — Professional Gaming Edition
 
-Your current Brave or Chrome companion remains compatible.
+• Appearance with palette previews, custom colors and overlay controls
+• Diagnostics with score, timeline, load test and tracked download ranking
+• LDPlayer process counts, custom browser target and pacing sensitivity
+• Ctrl + Shift + F9 toggles the overlay
+• Session analytics, comparison and CSV export
+• Settings backup, retry on interrupted update, optional alerts and quiet mode
+
+Use your current browser companion. New alerts and automatic overlay are opt-in.

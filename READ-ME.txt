@@ -1,46 +1,7 @@
-NYOR 1.7.0  |  Windows 11
-Humanon una ang download, dayon right-click sa NYOR tray icon ug pilia ang Exit.
-I-extract ang ZIP ug ilisi ang NYOR.exe sa daang folder. I-backup ang daang EXE.
-Magpabilin ang saved settings. Dili kinahanglan ang administrator.
+# NYOR Network Manager · 1.7.1 security review
 
-Pilia ang Router, Cloudflare o Google nga card. Click Loss, Ping o Jitter.
-Ang counter ubos sa graph nag-ihap kung kapila nga dungan walay reply ang
-Cloudflare ug Google samtang nitubag ang router. Dili kini sukod sa game loss.
-Sa Compact, double-click sa sulod aron mobalik sa dashboard.
-Click Mint / Color aron mag-ilis sa kolor. Sa Gaming and files, ang speed
-limit para ra sa files nga gisugdan sulod sa NYOR. Wala kini mag-usab sa router.
+**Distribution suspended.** Microsoft Defender reported a severe Trojan detection on a 1.7.0 ZIP. The exact signature, the hash of the quarantined copy and the root cause have not been confirmed. Keep the item quarantined. Do not launch, restore, allowlist or reinstall NYOR from archived copies.
 
-Unsigned ang EXE. Tan-awa ang README.md para sa build ug test instructions.
+The 1.7.0 ZIP and standalone executable have been withdrawn from the current branch. The update feed is closed. Older clients may report invalid release metadata. Existing installations, cached copies, older archives and Git history are unaffected. No previous version is being recommended as a substitute.
 
-Sa Profiles, pilia ang dnplayer ug i-save ang Mbps para sa NYOR downloads.
-Para sa Brave o Chrome, adto sa Bandwidth ug i-click ang Register.
-Sa brave://extensions o chrome://extensions, i-on ang Developer mode.
-Pilia ang Load unpacked ug ang extension folder gikan sa ZIP.
-I-check ang Protect gaming from browser downloads sa Bandwidth. Sulayi ang Gaming ug Normal.
-Ayaw tangtanga ang extension hangtod maka-resume ang downloads.
-Sa Updates, pwede i-off ang automatic checks. Ikaw ang mopili kung kanus-a i-install.
-
-V1.7.0 — Compatible sa 1.3.0 nga extension. Sa Bandwidth, i-on ang
-Protect gaming from browser downloads. Kung gusto ka nga magpadayon ang
-resumable downloads, i-on ang Smart pacing. Naay hunong ug padayon, ug
-approximate ra ang speed. Kung off ang Smart pacing, full pause gihapon.
-I-drag ang Overlay para ibalhin. Right-click para isira.
-
-V1.7.0 — Sa Bandwidth, i-on ang Protect during Gaming ug Smart pacing.
-Optional ang Adjust target with ping. Hulata ang 10 ka idle replies una
-mag-download. Ang speed target sa browser kay average ra. Para sa full
-pause, i-off ang Smart pacing ug ipabilin ang Protect during Gaming.
-
-V1.7.0 Intelligent Network Optimization Edition
-Sa Appearance, pilia ang kolor, opacity, width ug automatic overlay.
-Ctrl + Shift + F9 para itago o ipakita ang overlay. Sa Alerts, ang Browser
-Mbps nga zero mosunod sa profile. Didto pud ang Backup settings ug Restore.
-Sa Diagnostics, i-click ang Start test. Hulata ang 10 ka idle replies una
-magsugod og speed test. Ang resulta depende sa actual load sa imong internet.
-Ang Analytics para sa bag-ong gaming sessions. Naa gihapon ang daan sa History.
-
-V1.7.0 — Ang Automation para sa schedule, game rules ug protection.
-Balanced = 1. Pilia ang Auto aron moandar ang schedule. Sa Normal,
-mobalik ang downloads. Ang Tools para sa daily totals, DNS ug report.
-Settings → Overlay layout: 0 Classic, 1 Bar, 2 Full. Optional ang live
-PresentMon CSV para sa FPS. Ang hardware counters depende sa Windows.
+1.7.1 is a source-only investigation. There is no approved executable. Checksums and successful builds do not establish safety.

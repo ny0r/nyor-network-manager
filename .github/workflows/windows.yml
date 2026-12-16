@@ -1,77 +1,47 @@
-name: Windows launch check
+name: Security hold
 on: [push, workflow_dispatch]
 permissions:
   contents: read
 jobs:
-  desktop:
-    runs-on: windows-latest
-    timeout-minutes: 5
+  containment:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check published package and window
+      - name: Check distribution hold
+        run: |
+          test ! -e downloads/NYOR.exe
+          test ! -e downloads/NYOR-Network-Manager-v1.7.0.zip
+          test "$(head -1 downloads/release.txt)" = SUSPENDED
+  defender:
+    runs-on: windows-latest
+    steps:
+      - name: Check local Defender availability
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $zip = Get-Item (Join-Path downloads ((Get-Content downloads/SHA256.txt) -split '\s+')[-1])
-          if ((Get-FileHash $zip.FullName).Hash -ne ((Get-Content downloads/SHA256.txt) -split ' ')[0]) { throw 'ZIP checksum mismatch' }
-          Expand-Archive $zip.FullName -DestinationPath package
-          $exe = Resolve-Path package/NYOR.exe
-          if ((Get-FileHash $exe).Hash -ne ((Get-Content package/SHA256.txt) -split ' ')[0]) { throw 'Invalid checksum' }
-          $p = Start-Process $exe -PassThru
-          try {
-            Start-Sleep -Seconds 7
-            $p.Refresh()
-            if ($p.HasExited -or !$p.Responding -or $p.MainWindowTitle -notlike 'NYOR*Network Manager*') {
-              Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-2)} -ErrorAction SilentlyContinue | Where-Object Message -like '*NYOR.exe*' | Format-List Message
-              Get-Content "$env:LOCALAPPDATA/NYOR/startup.log" -ErrorAction SilentlyContinue
-              throw "Unexpected launch state $($p.MainWindowTitle) $($p.ExitCode)"
-            }
-            Write-Output $p.MainWindowTitle
-            $second = Start-Process $exe -PassThru
-            if (!$second.WaitForExit(5000) -or $second.ExitCode -ne 0) { throw 'Second launch failed' }
-            $p.Refresh()
-            if ($p.HasExited -or !$p.Responding) { throw 'First instance failed' }
-          } finally { if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() } }
-      - name: Build and test with .NET Framework
-        if: always()
-        shell: cmd
-        run: call src\build.cmd
-      - name: Companion and manifest
-        shell: powershell
-        run: |
-          node src/browser-test.js
-          if ($LASTEXITCODE) { throw 'Companion test failed' }
-          $meta = Get-Content downloads/release.txt
-          if ((Get-FileHash downloads/NYOR.exe).Hash -ne $meta[1] -or (Get-FileHash package/NYOR.exe).Hash -ne $meta[1]) {throw 'Release mismatch'}
-          if ([Reflection.AssemblyName]::GetAssemblyName((Resolve-Path downloads/NYOR.exe).Path).Version.ToString() -ne $meta[0]) { throw 'Wrong version' }
-      - name: Portable upgrade and reopen on Windows
+          $status = Get-MpComputerStatus
+          $status | Format-List AntivirusEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated,AMEngineVersion
+          if (!$status.AntivirusEnabled) { throw "No active Defender on this runner. Release blocked." }
+      - uses: actions/checkout@v4
+        with:
+          ref: babbba6c7b6f4be584ebbde774034580f4c4bb2f
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /downloads/NYOR-Network-Manager-v1.7.0.zip
+            /downloads/NYOR.exe
+      - name: Scan original files without opening or executing them
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          mkdir upgrade | Out-Null
-          $helper = "upgrade/NYOR.Update.$([guid]::NewGuid().ToString('N')).exe"
-          (Get-Content src/App.cs -Raw -Encoding UTF8).Replace('1.7.0.0','1.6.0.0') | Set-Content upgrade/App.cs -Encoding UTF8
-          & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /codepage:65001 /target:winexe /resource:src\nyor.ico,nyor.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:upgrade\NYOR.exe upgrade\App.cs src\Design.cs src\Engine.cs src\Updates.cs src\Studio.cs src\Browser.cs src\Pro.cs src\Reports.cs src\Next.cs src\Telemetry.cs
-          if ($LASTEXITCODE) {throw 'Build failed'}
-          Copy-Item upgrade/NYOR.exe $helper
-          Copy-Item downloads/NYOR.exe "$helper.pending"
-          $sha = (Get-FileHash downloads/NYOR.exe).Hash.ToLowerInvariant()
-          $proc = Start-Process $helper -ArgumentList "--finish-update 2147483646 $sha" -PassThru
-          if (!$proc.WaitForExit(18000) -or $proc.ExitCode -ne 0) {throw 'Installer failed'}
-          $app = Get-Process NYOR | Where-Object Path -eq (Resolve-Path upgrade/NYOR.exe).Path
-          if (!$app -or $app.MainWindowTitle -notlike '*Network Manager*1.7.0*') {throw 'Reopen failed'}
-          $app.Kill(); $app.WaitForExit()
-      - name: Upgrade from packaged 1.6.0
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Expand-Archive downloads/NYOR-Network-Manager-v1.6.0.zip -DestinationPath previous
-          $helper = "previous/NYOR.Update.$([guid]::NewGuid().ToString('N')).exe"
-          Copy-Item previous/NYOR.exe $helper
-          Copy-Item downloads/NYOR.exe "$helper.pending"
-          $sha = (Get-FileHash downloads/NYOR.exe).Hash.ToLowerInvariant()
-          $proc = Start-Process $helper -ArgumentList "--finish-update 2147483646 $sha" -PassThru
-          if (!$proc.WaitForExit(20000) -or $proc.ExitCode -ne 0) {throw 'Upgrade failed'}
-          $app = Get-Process NYOR | Where-Object Path -eq (Resolve-Path previous/NYOR.exe).Path
-          if (!$app -or $app.MainWindowTitle -notlike '*Network Manager*1.7.0*') {throw 'Old client handoff failed'}
-          $app.Kill(); $app.WaitForExit()
+          $files = @{
+            'NYOR-Network-Manager-v1.7.0.zip' = 'a70ebd9cdaf5fa8e2ce8c0eaa7ae1f801fc33187ca9f182ed4265b7f11655975'
+            'NYOR.exe' = '985af9c0c6eb489ab65c08349ff12535ee43229de1971b4822dd6b3862a5c86d'
+          }
+          foreach ($file in $files.Keys) {
+            $path = Join-Path "$pwd/downloads" $file
+            if ((Get-FileHash $path).Hash -ne $files[$file]) {throw "Sample integrity mismatch"}
+            & "$env:ProgramFiles/Windows Defender/MpCmdRun.exe" -Scan -ScanType 3 -File $path
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path $path)) {throw "Scan failed or file quarantined"}
+          }
+          if (Get-MpThreatDetection | Where-Object { $_.Resources -match 'NYOR' }) {throw "Detection reported"}

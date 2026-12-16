@@ -1,10 +1,2 @@
-1.7.0.0
-985af9c0c6eb489ab65c08349ff12535ee43229de1971b4822dd6b3862a5c86d
-NYOR 1.7.0 — Intelligent Network Optimization Edition
-
-• Dashboard widgets, collapsible navigation and 32 themes
-• Game rules, adjustable protection and schedules
-• Connection tools, DNS timing, traffic totals and reports
-• New overlay layouts, performance metrics and searchable settings
-
-Use your current browser companion. New alerts and automatic overlay are opt-in.
+SUSPENDED
+NYOR downloads are paused pending security review.

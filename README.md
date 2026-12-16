@@ -1,8 +1,8 @@
-# NYOR Network Manager 1.3.0
+# NYOR Network Manager 1.4.0
 
 A portable Windows 11 desktop monitor for comparing router and internet latency during a game.
 
-[Download the Windows ZIP](https://github.com/ny0r/nyor-network-manager/raw/main/downloads/NYOR-Network-Manager-v1.3.0.zip) · [SHA-256](downloads/SHA256.txt)
+[Download the Windows ZIP](https://github.com/ny0r/nyor-network-manager/raw/main/downloads/NYOR-Network-Manager-v1.4.0.zip) · [SHA-256](downloads/SHA256.txt)
 
 ![Network health dashboard with simulated probe data](preview.png)
 
@@ -36,3 +36,12 @@ The Mbps cap applies to direct HTTPS downloads started inside NYOR. PC traffic i
 NYOR checks the GitHub raw release.txt at startup and every six hours unless disabled. Check now displays release notes. Install and reopen downloads the EXE after your click, checks SHA-256 and assembly version against the same GitHub repository, and replaces NYOR.exe with a backup. The app attempts rollback on immediate exit. Keep the backup until launch is verified. The GitHub repository is the trust source. The checksum is not an independent publisher signature. The updater covers the desktop EXE only. For extension changes use the full ZIP and reload the companion.
 
 Run src/build.cmd on Windows x64 with .NET Framework 4.8 in a clean test account. Run node src/browser-test.js for simulated companion checks. The Windows workflow checks package integrity, launch, second launch, source build, profiles, navigation, transfer behavior and installer handoff.
+
+## Version 1.4.0
+
+- In 1.3.0, switch to Normal and choose Updates → Check now → Install and reopen. Keep your registered 1.3.0 companion. Its message format is unchanged.
+- Each card shows a short latency trend. The rolling loss chart waits for ten valid samples while raw missed counts remain available. A spike marks latency at least 25 ms or 50% above the recent median, whichever increase is larger, after ten successful samples. These are probe statistics.
+- Overlay opens a draggable, always-on-top status panel for the selected target. Right-click to close it. Use a windowed or borderless game. Exclusive fullscreen may cover it.
+- History retains the last 100 completed sessions of at least one second locally. Clear history removes the stored rows. Process matching now scans every two seconds.
+- With browser protection enabled, full pause remains the default. Optional Smart pacing uses the current game limit as a combined average target for connected browsers. It alternates pauses and resumes based on observed throughput. Expect bursts, sampling delay and overshoot, especially with short downloads. Only use it with resumable downloads. NYOR direct transfers have their own separate rate limit. Switch to Normal to release controls.
+- Future updates check free space, retry locked files, check the new window and restore the previous executable on an early crash. If launch remains unconfirmed, the installer displays the backup location for manual recovery.

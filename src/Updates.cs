@@ -24,7 +24,7 @@ partial class Dashboard {
     }
     void SetupUpdates(Panel p){
         Caption(p,"Software updates",0,23);
-        updateStatus=Caption(p,"NYOR 1.3.0     •     Ready to check GitHub",50);updateStatus.ForeColor=mint;
+        updateStatus=Caption(p,"NYOR 1.4.0     •     Ready to check GitHub",50);updateStatus.ForeColor=mint;
         var auto=new CheckBox{Checked=!File.Exists(Local("manual")),Text="Check GitHub at launch and every six hours"};
         auto.SetBounds(28,94,630,31);p.Controls.Add(auto);
         auto.CheckedChanged+=delegate{
@@ -34,7 +34,7 @@ partial class Dashboard {
         install=ActionAt(p,"Install and reopen",178,144,186,Install);install.Enabled=false;
         percent=new ProgressBar();percent.SetBounds(28,202,p.Width-56,8);p.Controls.Add(percent);
         Caption(p,"Release notes",228,20);
-        notes=new TextBox{Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,BackColor=card,ForeColor=ink,BorderStyle=BorderStyle.None,Text="1.3.0\r\n\r\nSidebar, 12 themes and saved chart selection\r\nGame profiles and session statistics\r\nOptional Brave and Chrome download protection\r\nGitHub update notifications and installation"};
+        notes=new TextBox{Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,BackColor=card,ForeColor=ink,BorderStyle=BorderStyle.None,Text="1.4.0\r\n\r\nLive trends and spike detection\r\nGame overlay and local session history\r\nOptional Smart pacing for Brave and Chrome\r\nInstaller health checks and recovery"};
         notes.SetBounds(28,280,p.Width-56,p.Height-308);p.Controls.Add(notes);
         percent.Anchor=notes.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
         notes.Anchor|=AnchorStyles.Bottom;
@@ -72,7 +72,7 @@ partial class Dashboard {
                 nextVersion=v;digest=lines[1].ToLowerInvariant();install.Enabled=true;
                 updateStatus.Text="NYOR "+v+" is available";nav[4].Text="Updates  •";
                 tray.ShowBalloonTip(5000,"NYOR",updateStatus.Text,ToolTipIcon.Info);
-            }else updateStatus.Text="Up to date     •     NYOR 1.3.0";
+            }else updateStatus.Text="Up to date     •     NYOR 1.4.0";
         }catch(Exception e){if(!exiting)updateStatus.Text="Check failed. "+e.Message;}
         finally{if(!exiting)check.Enabled=true;}
     }
@@ -84,6 +84,7 @@ partial class Dashboard {
         installing=true;check.Enabled=install.Enabled=start.Enabled=false;percent.Value=0;
         updateStatus.Text="Downloading NYOR "+nextVersion;
         try{
+            if(new DriveInfo(Path.GetPathRoot(dir)).AvailableFreeSpace<40000000)throw new IOException("Free 40 MB before updating.");
             var data=await Task.Run(()=>ReadFeed("NYOR.exe",16000000,n=>BeginInvoke((Action)(()=>percent.Value=n))));
             using(var f=new FileStream(pending,FileMode.CreateNew))f.Write(data,0,data.Length);
             if(Hash(pending)!=digest||AssemblyName.GetAssemblyName(pending).Version!=nextVersion)throw new IOException("Version or SHA-256 mismatch.");
@@ -104,13 +105,26 @@ partial class Dashboard {
         string target=Path.Combine(Application.StartupPath,"NYOR.exe"),pending=self+".pending",backup=self+".backup";
         try{using(var parent=Process.GetProcessById(int.Parse(args[1])))if(!parent.WaitForExit(20000))throw new IOException("Close NYOR and retry.");}catch(ArgumentException){}
         if(Hash(target)!=Hash(self)||Hash(pending)!=args[2]||AssemblyName.GetAssemblyName(pending).Version<=Assembly.GetExecutingAssembly().GetName().Version)throw new IOException("Update validation failed.");
-        File.Replace(pending,target,backup);
+        for(int i=0;;i++){
+            try{File.Replace(pending,target,backup);break;}
+            catch(IOException){if(i>=5||!File.Exists(pending)||File.Exists(backup))throw;System.Threading.Thread.Sleep(400);}
+        }
         try{
             using(var app=Process.Start(target)){
-                if(app.WaitForExit(3500))throw new IOException("Updated app closed early.");
+                for(int i=0;i<40;i++){
+                    if(app.WaitForExit(250))throw new IOException("Updated app closed early.");
+                    app.Refresh();
+                    if(i>=12&&app.MainWindowTitle.StartsWith("NYOR")&&app.MainWindowTitle.Contains("Network Manager")&&app.Responding)return true;
+                }
+                if(!app.HasExited){
+                    MessageBox.Show("NYOR has not confirmed startup. Check the window before continuing. Previous copy saved at "+backup,"NYOR update");
+                    return true;
+                }
+                throw new IOException("No startup window.");
             }
         }catch{
-            File.Replace(backup,target,null);Process.Start(target);throw;
+            File.Replace(backup,target,null);Process.Start(target);
+            MessageBox.Show("The update could not open. The previous version was restored.","NYOR recovery");
         }
         return true;
     }

@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 using Microsoft.Win32;
 using System.Reflection;
 [assembly:AssemblyTitle("NYOR Network Manager")]
-[assembly:AssemblyVersion("1.3.0.0")]
+[assembly:AssemblyVersion("1.4.0.0")]
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 partial class Dashboard:Form {
     static Color mint=Color.FromArgb(103,242,201),lilac=Color.FromArgb(184,166,255),
@@ -57,9 +57,10 @@ partial class Dashboard:Form {
         }}catch{return -2;}
     }
     void UpdateHealth(int[] results){
-        GameSample(results[1]);comparison.Add(results);var events=new List<string>();
+        comparison.Add(results);var events=new List<string>();
         long now=session.ElapsedMilliseconds;
         for(int i=0;i<3;i++)if(probes[i].Add(now,results[i]))events.Add(titles[i]);
+        GameSample(results[1]);
         if(events.Count>0){
             lastNote=DateTime.Now.ToString("HH:mm:ss")+"    Repeated missed replies    "+string.Join(", ",events);
             if(alerts.Checked)try{tray.ShowBalloonTip(5000,"NYOR network check",lastNote,ToolTipIcon.Warning);}catch(InvalidOperationException){}
@@ -67,9 +68,9 @@ partial class Dashboard:Form {
         var p=probes[1];int ms=p.Last;
         values[2].Text=ms==-2?"—":ms<0?"Miss":ms+" ms";
         values[3].Text=p.Recent.Jitter<0?"—":p.Recent.Jitter.ToString("0.0")+" ms";
-        values[4].Text=ProbeStats.Percent(p.LiveLost,p.Recent.Data.Count);
+        values[4].Text=p.LivePercent;
         values[4].ForeColor=HealthColor(p);
-        if(monitor.Visible)monitor.Invalidate(true);if(mini!=null)mini.Invalidate();
+        if(monitor.Visible)monitor.Invalidate(true);if(mini!=null)mini.Invalidate();if(overlay!=null)overlay.Invalidate();
     }
 
     List<float> down=new List<float>(),up=new List<float>();
@@ -96,7 +97,7 @@ partial class Dashboard:Form {
     }
     void Warn(string msg){MessageBox.Show(this,msg,"NYOR",MessageBoxButtons.OK,MessageBoxIcon.Information);}
     public Dashboard(bool hidden){
-        Text="NYOR  •  Network Manager  1.3.0";
+        Text="NYOR  •  Network Manager  1.4.0";
         BackColor=Color.Black; ForeColor=Color.White;Font=Face(14);
         AutoScaleMode=AutoScaleMode.None;DoubleBuffered=true;
         FormBorderStyle=FormBorderStyle.Sizable;MaximizeBox=true;
@@ -201,6 +202,7 @@ partial class Dashboard:Form {
         for(int i=0;i<3;i++){modes[i].BackColor=i==mode?mint:field;modes[i].ForeColor=i==mode?Color.Black:Color.White;}
         Scan();
     }
+    long scanDue;
     void Scan(){
         var names=new List<string>();
         try{foreach(var p in Process.GetProcesses())using(p){try{names.Add(p.ProcessName);}catch{}}}
@@ -243,7 +245,7 @@ partial class Dashboard:Form {
         if(busy||exiting)return;
         busy=true;
         try{
-            Scan();RefreshStudio();
+            if(session.ElapsedMilliseconds>=scanDue){Scan();scanDue=session.ElapsedMilliseconds+2000;}RefreshStudio();
             try{Measure();}catch{values[0].Text=values[1].Text="—";}
             if(job!=null){
                 long bytes=System.Threading.Interlocked.Read(ref job.Bytes),total=System.Threading.Interlocked.Read(ref job.Total);
@@ -283,7 +285,7 @@ partial class Dashboard:Form {
             if(dlg.ShowDialog()!=DialogResult.OK)return;
             string dest=dlg.FileName;
             if(File.Exists(dest)){Warn("Choose a new file name. Existing files are preserved.");return;}
-            var t=new Transfer();job=t;ApplyMode();
+            var t=new Transfer();previousBytes=0;job=t;ApplyMode();
             link.Enabled=start.Enabled=false;pause.Enabled=stop.Enabled=true;bar.Width=0;
             progress.Text="Connecting…";
             try{
@@ -301,10 +303,10 @@ partial class Dashboard:Form {
         try{
             string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"NYOR");
             Directory.CreateDirectory(dir);
-            File.WriteAllText(Path.Combine(dir,"startup.log"),DateTime.Now.ToString("s")+"   NYOR 1.3.0\r\n"+e.ToString());
+            File.WriteAllText(Path.Combine(dir,"startup.log"),DateTime.Now.ToString("s")+"   NYOR 1.4.0\r\n"+e.ToString());
             detail+="\r\n\r\nDetails saved in %LOCALAPPDATA%\\NYOR\\startup.log";
         }catch{}
-        MessageBox.Show(detail,"NYOR 1.3.0 could not start",MessageBoxButtons.OK,MessageBoxIcon.Error);
+        MessageBox.Show(detail,"NYOR 1.4.0 could not start",MessageBoxButtons.OK,MessageBoxIcon.Error);
     }
     [STAThread] static void Main(string[] args){
         if(Bridge.Run(args))return;
@@ -320,7 +322,7 @@ partial class Dashboard:Form {
                 if(windows)try{
                     using(var ev=System.Threading.EventWaitHandle.OpenExisting(signal)){ev.Set();return;}
                 }catch(System.Threading.WaitHandleCannotBeOpenedException){}
-                MessageBox.Show("An earlier NYOR is running. Right-click its tray icon and choose Exit before opening 1.3.0.","NYOR");return;
+                MessageBox.Show("An earlier NYOR is running. Right-click its tray icon and choose Exit before opening 1.4.0.","NYOR");return;
             }
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
             System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;

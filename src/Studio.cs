@@ -7,8 +7,8 @@ using System.Diagnostics;
 using System.Collections.Generic;
 
 partial class Dashboard {
-    Panel[] extra=new Panel[3];
-    Button[] nav=new Button[5];
+    Panel[] extra=new Panel[4];
+    Button[] nav=new Button[6];
     int current;
     Timer motion=new Timer{Interval=16};
     float reveal=1;
@@ -41,16 +41,16 @@ partial class Dashboard {
     }
     void SetupStudio(){
         motion.Tick+=delegate{reveal=Math.Min(1,reveal+.13f);monitor.Invalidate();if(reveal>=1)motion.Stop();};
-        string[] names={"Overview","Gaming and files","Profiles","Bandwidth","Updates"};
-        for(int i=0;i<5;i++){
-            int n=i;nav[i]=i==1?toggle:Btn(names[i],14,84+i*46,133,delegate{Page(n);});
+        string[] names={"Overview","Gaming and files","Profiles","Bandwidth","Updates","History"};
+        for(int i=0;i<6;i++){
+            int n=i;nav[i]=i==1?toggle:Btn(names[i],14,84+i*43,133,delegate{Page(n);});
             if(i<2)continue;
             var p=extra[i-2]=new MonitorPanel{Bounds=monitor.Bounds,Visible=false};
             Controls.Add(p);
         }
         TextAt("WORKSPACE",19,55,124,23,muted,12,true);
-        TextAt("DISPLAY",19,346,124,23,muted,12,true);
-        TextAt("v1.3.0",19,469,120,24,muted,13);
+        TextAt("DISPLAY",19,337,124,23,muted,12,true);
+        TextAt("v1.4.0",19,503,120,24,muted,13);
         try{
             Directory.CreateDirectory(Path.GetDirectoryName(config));
             if(File.Exists(Local("view.txt"))){
@@ -65,7 +65,7 @@ partial class Dashboard {
                 if(a.Length==2&&a[0].Length>0&&int.TryParse(a[1],out limit)&&limit>0&&limit<=1000)profiles[a[0]]=limit;
             }
         }catch(Exception e){Warn(e.Message);}
-        SetupProfiles(extra[0]);SetupBrowser(extra[1]);SetupUpdates(extra[2]);Page(0);
+        SetupProfiles(extra[0]);SetupBrowser(extra[1]);SetupUpdates(extra[2]);SetupHistory(extra[3]);Btn("Overlay",14,368,133,ToggleOverlay);Page(0);
     }
     void SetupProfiles(Panel p){
         Caption(p,"Gaming profiles",0,23);
@@ -98,14 +98,16 @@ partial class Dashboard {
         Caption(p,"Latency and missed replies use Cloudflare probes. Game servers may differ.",476,14);
     }
     void TrackGame(int rate){
+        if(rate!=targetRate){budget.Reset();targetRate=rate;}
         string next=rate>0?(playing??"Manual"):null;
         if(next==activeGame)return;
-        gameClock.Stop();ShowStats();activeGame=next;
-        if(next!=null){gameClock.Restart();attempts=misses=0;latency=0;ShowStats();}
+        gameClock.Stop();ShowStats();Archive();activeGame=next;budget.Reset();
+        if(next!=null){began=DateTime.Now;peak=spikes=0;gameClock.Restart();attempts=misses=0;latency=0;ShowStats();}
         PublishMode();
     }
     void GameSample(int ms){
         if(activeGame==null)return;
+        if(probes[1].Spike)spikes++;peak=Math.Max(peak,ms);
         if(ms!=-2){attempts++;if(ms<0)misses++;else latency+=ms;}
         ShowStats();
     }
@@ -120,10 +122,67 @@ partial class Dashboard {
         double speed=Math.Max(0,bytes-previousBytes)*8/1e6/Math.Max(.01,meter.Elapsed.TotalSeconds);
         previousBytes=bytes;meter.Restart();
         traffic.Text="NYOR       "+speed.ToString("0.00")+" Mbps       "+(job==null?"Idle":job.Paused?"Paused":"Downloading");
-        PublishMode();ReadBrowser();
+        ReadBrowser();
+        if(smart.Checked&&protect.Checked&&activeGame!=null)budget.Step(browserRate,targetRate,(session.ElapsedMilliseconds-lastBudget)/1000.0);
+        else budget.Reset();
+        lastBudget=session.ElapsedMilliseconds;
+        PublishMode();
     }
     void StopStudio(){
-        motion.Dispose();PublishMode();
+        if(overlay!=null)overlay.Close();Archive();motion.Dispose();PublishMode();
         try{File.WriteAllLines(Local("view.txt"),new[]{selected.ToString(),graph.ToString()});}catch{}
+    }
+}
+
+partial class Dashboard {
+    ListBox history;
+    int peak,spikes;
+    DateTime began;
+    MiniForm overlay;
+    void SetupHistory(Panel p){
+        Caption(p,"Gaming history",0,23);
+        Caption(p,"Last 100 completed sessions on this PC     /     Cloudflare probes",45);
+        Caption(p,"Started                  Duration       Avg       Peak      Spikes     Misses          Game",100,16);
+        history=new ListBox{BackColor=card,ForeColor=ink,BorderStyle=BorderStyle.None,Font=new Font("Consolas",14,GraphicsUnit.Pixel),HorizontalScrollbar=true,IntegralHeight=false};
+        history.SetBounds(26,137,p.Width-52,p.Height-210);p.Controls.Add(history);
+        history.Anchor=AnchorStyles.Left|AnchorStyles.Top|AnchorStyles.Right|AnchorStyles.Bottom;
+        try{if(File.Exists(Local("sessions.txt")))history.Items.AddRange(File.ReadAllLines(Local("sessions.txt")).Take(100).ToArray());}
+        catch(Exception ex){Warn(ex.Message);}
+        var clear=ActionAt(p,"Clear history",26,p.Height-52,146,delegate{
+            if(MessageBox.Show(this,"Delete the saved gaming sessions?","NYOR",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+            try{File.Delete(Local("sessions.txt"));history.Items.Clear();}catch(Exception e){Warn(e.Message);}
+        });
+        clear.Anchor=AnchorStyles.Bottom|AnchorStyles.Left;
+    }
+    void Archive(){
+        if(activeGame==null||history==null||gameClock.Elapsed.TotalSeconds<1)return;
+        string row=string.Format("{0:yyyy-MM-dd HH:mm}   {1}   {2,5} ms   {3,5} ms   {4,4}   {5,10}    {6}",
+            began,gameClock.Elapsed.ToString(@"hh\:mm\:ss"),attempts>misses?(latency/(attempts-misses)).ToString():"—",
+            attempts>misses?peak.ToString():"—",spikes,misses+"/"+attempts,activeGame);
+        history.Items.Insert(0,row);
+        if(history.Items.Count>100)history.Items.RemoveAt(100);
+        try{
+            var file=Local("sessions.txt");File.WriteAllLines(file+".tmp",history.Items.Cast<string>());
+            if(File.Exists(file))File.Replace(file+".tmp",file,null);else File.Move(file+".tmp",file);
+        }catch(Exception e){lastNote="History save failed. "+e.Message;}
+    }
+    void ToggleOverlay(){
+        if(overlay!=null){overlay.Close();return;}
+        var bounds=Screen.FromControl(this).WorkingArea;
+        var f=new MiniForm{TopMost=true,ShowInTaskbar=false,FormBorderStyle=FormBorderStyle.None,StartPosition=FormStartPosition.Manual,
+            Location=new Point(bounds.Right-337,bounds.Top+20),ClientSize=new Size(314,68),BackColor=Color.Black,Opacity=.91};
+        overlay=f;
+        Point grab=Point.Empty;
+        f.MouseDown+=(o,e)=>{grab=e.Location;if(e.Button==MouseButtons.Right)f.Close();};
+        f.MouseMove+=(o,e)=>{if(e.Button==MouseButtons.Left)f.Location=new Point(f.Left+e.X-grab.X,f.Top+e.Y-grab.Y);};
+        f.DoubleClick+=delegate{f.Close();};
+        f.FormClosed+=delegate{overlay=null;};
+        f.Paint+=(o,e)=>{
+            var g=e.Graphics;var p=probes[selected];
+            Tile(g,new Rectangle(1,1,311,65),card,HealthColor(p));
+            Ink(g,titles[selected]+"    "+Delay(p)+"     "+p.LivePercent+" loss",12,9,HealthColor(p),16,true);
+            Ink(g,(activeGame==null?"NORMAL":"GAMING")+"    /    "+(p.Spike?"SPIKE":p.Health)+"    /    "+(p.Recent.Jitter<0?"—":p.Recent.Jitter.ToString("0.0"))+" ms jitter",12,38,ink,13);
+        };
+        tips.SetToolTip(f,"Drag to move. Right-click to close.");f.Show();
     }
 }

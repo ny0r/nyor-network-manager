@@ -7,6 +7,20 @@ using System.Linq;
 class Tests {
     static void Check(bool valid,string name){if(!valid)throw new Exception(name);Console.WriteLine("OK   "+name);}
     static void Main(){
+        var pacing=new BrowserBudget();
+        Check(!pacing.Step(10,20,2),"Slow transfer remains active");
+        Check(pacing.Step(60,20,2)&&pacing.Step(0,20,2),"Above budget enters hold");
+        Check(!pacing.Step(0,20,2),"Flow resumes after budget recovers");
+        pacing.Step(900,1,1);pacing.Reset();
+        Check(!pacing.Holding&&pacing.Debt==0,"Normal mode clears debt");
+        var probe=new ProbeStats();
+        probe.Add(0,12);probe.Add(1000,-1);
+        Check(probe.History.Last().Rolling<0&&probe.LiveLost==1,"Suppress warm-up percentage, keep actual misses");
+        for(int i=2;i<12;i++)probe.Add(i*1000,12);
+        probe.Add(12000,67);
+        Check(probe.Spike&&probe.Spikes==1&&probe.Peak==67,"Spike relative to recent median");
+        probe.Add(13000,-2);
+        Check(!probe.Spike&&probe.Spikes==1,"Local error is not a spike");
         var rounds=new Comparison();
         rounds.Add(new[]{0,-1,-1}); rounds.Add(new[]{-1,-1,-1});
         rounds.Add(new[]{0,-1,10}); rounds.Add(new[]{0,10,-1});

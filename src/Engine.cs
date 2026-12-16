@@ -108,10 +108,17 @@ public class ProbeStats {
         public long At;
         public int Ms;
         public double Rolling,Jitter;
+        public bool Spike;
     }
     public readonly List<Point> History=new List<Point>();
     public readonly Samples Recent=new Samples();
     public long Sent, Received, Errors;
+    public int Spikes,Peak;
+    public bool Spike;
+    public long LastSpike=-100000;
+    public int SpikeMs;
+    public bool Warming {get{return Recent.Data.Count<10;}}
+    public string LivePercent {get{return Warming?"…":Percent(LiveLost,Recent.Data.Count);}}
     public long Lost {get{return Sent-Received;}}
     public int LiveLost {get{return Recent.Data.Count(x=>x<0);}}
     public int WindowLost {get{return History.Count(x=>x.Ms<0);}}
@@ -133,12 +140,24 @@ public class ProbeStats {
     }
     public bool Add(long now,int ms){
         History.RemoveAll(p=>now-p.At>=300000);
-        Last=ms;
+        Last=ms;Spike=false;
+        if(ms>=0){
+            Peak=Math.Max(Peak,ms);
+            if(Recent.Data.Count>=10){
+                var sorted=Recent.Data.Where(n=>n>=0).OrderBy(n=>n).ToArray();
+                if(sorted.Length>=10){
+                    int median=sorted[sorted.Length/2];
+                    if(ms>=median+Math.Max(25,median/2)){
+                        Spike=true;Spikes++;LastSpike=now;SpikeMs=ms;
+                    }
+                }
+            }
+        }
         if(ms==-2){Errors++;Misses=0;return false;}
         Sent++;
         if(ms>=0){Received++;Misses=0;}else Misses++;
         Recent.Add(ms);
-        History.Add(new Point{At=now,Ms=ms,Rolling=Recent.Loss,Jitter=Recent.Jitter});
+        History.Add(new Point{At=now,Ms=ms,Rolling=Warming?-1:Recent.Loss,Jitter=Recent.Jitter,Spike=Spike});
         bool high=Misses>=3 || (Recent.Data.Count>=20 && LiveLost>=3 && Recent.Loss>=5);
         if(!high && LiveLost<=1)Alarm=false;
         if(high && !Alarm){
@@ -163,5 +182,20 @@ public class Comparison {
         next=(next+1)%rounds.Length;
         if(Count<rounds.Length)Count++;
         if(match)Both++;
+    }
+}
+
+// Integrate observed browser throughput above the target in seconds of budget.
+// The native host only requests pauses. A stale reading cannot hold a download forever.
+public class BrowserBudget {
+    public double Debt;
+    public bool Holding;
+    public void Reset(){Debt=0;Holding=false;}
+    public bool Step(double mbps,int target,double seconds){
+        if(target<=0){Reset();return false;}
+        Debt=Math.Max(0,Math.Min(30,Debt+(mbps/target-1)*Math.Min(3,Math.Max(0,seconds))));
+        if(Debt>=4)Holding=true;
+        if(Debt<=.1)Holding=false;
+        return Holding;
     }
 }

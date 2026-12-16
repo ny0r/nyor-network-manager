@@ -11,7 +11,7 @@ static class Bridge {
     static string manifest=Path.Combine(dir,"host.json");
     static string[] keys={@"Software\Google\Chrome\NativeMessagingHosts\com.nyor.downloads",@"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.nyor.downloads"};
     public static void Register(bool enabled){
-        string host=Path.Combine(dir,"NYOR.Host.1.3.0.exe");
+        string host=Path.Combine(dir,"NYOR.Host.1.4.0.exe");
         if(enabled&&!File.Exists(host))File.Copy(Application.ExecutablePath,host);
         if(enabled)File.WriteAllText(manifest,"{\"name\":\"com.nyor.downloads\",\"description\":\"NYOR download counters\",\"path\":\""+host.Replace("\\","\\\\")+"\",\"type\":\"stdio\",\"allowed_origins\":[\""+Origin+"\"]}");
         foreach(string name in keys)using(var k=Registry.CurrentUser.CreateSubKey(name)){
@@ -50,7 +50,11 @@ static class Bridge {
 }
 partial class Dashboard {
     Label[] browsers=new Label[2];
-    CheckBox protect;
+    CheckBox protect,smart;
+    BrowserBudget budget=new BrowserBudget();
+    int targetRate;
+    long lastBudget;
+    double browserRate;
     bool linked;
     void SetupBrowser(Panel p){
         Caption(p,"Download activity",0,23);
@@ -60,9 +64,17 @@ partial class Dashboard {
         ReadBrowser();
         Caption(p,"Browser protection",235,20);
         linked=File.Exists(Local("linked"));
-        protect=new CheckBox{Text="Pause browser downloads during Gaming and resume when it ends",Checked=linked&&File.Exists(Local("autoPause")),Enabled=linked};
+        protect=new CheckBox{Text="Protect gaming from browser downloads",Checked=linked&&File.Exists(Local("autoPause")),Enabled=linked};
         protect.SetBounds(28,283,735,32);p.Controls.Add(protect);
+        smart=new CheckBox{Text="Smart pacing",Checked=File.Exists(Local("pacing")),Enabled=protect.Checked};
+        smart.SetBounds(470,283,270,32);protect.Width=425;p.Controls.Add(smart);
+        smart.CheckedChanged+=delegate{
+            budget.Reset();
+            try{if(smart.Checked)File.WriteAllText(Local("pacing"),"yes");else File.Delete(Local("pacing"));PublishMode();}
+            catch(Exception e){Warn(e.Message);}
+        };
         protect.CheckedChanged+=delegate{
+            smart.Enabled=protect.Checked;budget.Reset();
             try{if(protect.Checked)File.WriteAllText(Local("autoPause"),"yes");else File.Delete(Local("autoPause"));PublishMode();}
             catch(Exception e){Warn(e.Message);}
         };
@@ -75,22 +87,25 @@ partial class Dashboard {
         ActionAt(p,"Disconnect",181,443,140,delegate{
             try{protect.Checked=false;linked=protect.Enabled=false;File.Delete(Local("linked"));File.Delete(Local("protect"));Bridge.Register(false);}catch(Exception e){Warn(e.Message);}
         });
-        Caption(p,"Turn protection off and check that files resume before removing the extension.",484,14);
+        Caption(p,"Smart uses pause and resume to approximate the game limit across browsers. Off means full pause.",484,14);
     }
     void PublishMode(){
+        if(smart!=null)smart.Text="Smart pacing"+(smart.Enabled&&targetRate>0?"   /   "+targetRate+" Mbps   "+(budget.Holding?"Hold":"Flow"):"");
         if(!linked)return;
         try{
             var path=Local("protect");
-            if(exiting||activeGame==null||!protect.Checked){if(File.Exists(path))File.Delete(path);}
+            if(exiting||activeGame==null||!protect.Checked||(smart.Checked&&!budget.Holding)){if(File.Exists(path))File.Delete(path);}
             else if(File.Exists(path))File.SetLastWriteTimeUtc(path,DateTime.UtcNow);else File.WriteAllText(path,"on");
         }catch(IOException){}catch(UnauthorizedAccessException){}
     }
     void ReadBrowser(){
+        browserRate=0;
         for(int i=0;i<2;i++){
             var app=i==0?"Brave":"Chrome";var path=Local(app+".rates");
             string message="Waiting for companion";
             try{if(Bridge.Fresh(path)){
                 var data=File.ReadAllLines(path);
+                if(Bridge.Valid(data))browserRate+=int.Parse(data[1])/1000.0;
                 if(Bridge.Valid(data))message=(int.Parse(data[1])/1000.0).ToString("0.00")+" Mbps       "+data[2]+" active       "+data[3]+" paused by NYOR";
             }}catch(IOException){}catch(UnauthorizedAccessException){}
             browsers[i].Text=app+"       "+message;

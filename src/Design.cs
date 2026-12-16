@@ -99,10 +99,22 @@ partial class Dashboard {
         using(var dot=new SolidBrush(state))g.FillEllipse(dot,w-93,19,7,7);
         Ink(g,p.Health,w-81,12,state,13,true);
         Ink(g,targets[i]==""?"No gateway":targets[i],15,33,muted,12);
-        Ink(g,Delay(p),14,53,ink,24,true);
+        Ink(g,Delay(p),14,53,p.Spike?amber:ink,24,true);
+        if(p.History.Count>1){
+            int first=Math.Max(0,p.History.Count-26),end=w-135;
+            double high=Math.Max(20,p.History.Skip(first).Max(v=>v.Ms));
+            using(var pen=new Pen(active?mint:muted,1.5f)){
+                for(int k=first+1;k<p.History.Count;k++){
+                    var prev=p.History[k-1];var now=p.History[k];
+                    if(prev.Ms<0||now.Ms<0||end<135)continue;
+                    float dx=(end-111)/25f,x=end-(p.History.Count-1-k)*dx;
+                    g.DrawLine(pen,x-dx,78-(float)(prev.Ms/high*20),x,78-(float)(now.Ms/high*20));
+                }
+            }
+        }
         Ink(g,"Jitter   "+(p.Recent.Jitter<0?"—":p.Recent.Jitter.ToString("0.0")+" ms"),w-128,62,muted,13);
         Ink(g,"Last 60",15,89,muted,12);Ink(g,"5 min",w/3+8,89,muted,12);Ink(g,"Session",w*2/3,89,muted,12);
-        Ink(g,ProbeStats.Percent(p.LiveLost,p.Recent.Data.Count),15,104,state,14,true);
+        Ink(g,p.LivePercent,15,104,state,14,true);
         Ink(g,ProbeStats.Percent(p.WindowLost,p.History.Count),w/3+8,104,ink,14,true);
         Ink(g,ProbeStats.Percent(p.Lost,p.Sent),w*2/3,104,ink,14,true);
     }
@@ -161,8 +173,8 @@ partial class Dashboard {
         }
         timeout.SetBounds(116,a-33,85,26);alerts.SetBounds(221,a-35,110,28);
         saveNet.SetBounds(w-146,a-38,122,34);
-        startup.Top=h-46;toggle.SetBounds(14,130,133,34);compact.SetBounds(14,375,133,34);
-        accent.SetBounds(14,421,133,34);w+=150;hideBtn.SetBounds(w-157,h-49,64,34);exitBtn.SetBounds(w-87,h-49,64,34);
+        startup.Top=h-46;toggle.SetBounds(14,127,133,34);compact.SetBounds(14,411,133,34);
+        accent.SetBounds(14,454,133,34);w+=150;hideBtn.SetBounds(w-157,h-49,64,34);exitBtn.SetBounds(w-87,h-49,64,34);
         status.Left=w-385;
         int column=(w-200)/5;
         for(int i=0;i<5;i++){
@@ -174,17 +186,20 @@ partial class Dashboard {
     void PaintMonitor(object sender,PaintEventArgs e){
         var g=e.Graphics;int w=monitor.Width,h=monitor.Height;
         Ink(g,"Network health",23,1,ink,21,true);
+        Ink(g,"LIVE    /    "+titles[selected]+"    "+(probes[selected].Warming?"Sampling":probes[selected].Health),237,7,mint,13,true);
         Ink(g,"Session    "+((int)session.Elapsed.TotalHours).ToString("00")+session.Elapsed.ToString(@"\:mm\:ss"),w-183,6,muted,14);
         var p=probes[selected];
         int bottom=h-150;
         Tile(g,new Rectangle(24,179,w-48,h-272),card,line);
         Ink(g,titles[selected]+"    /    "+new[]{"Rolling loss","Ping","Jitter"}[graph],40,192,ink,17,true);
-        Ink(g,"Last 5 min",w-374,196,muted,13);
+        Ink(g,"5 min    •    "+p.History.Count(v=>v.Spike)+" spikes",w-430,196,muted,13);
+        if(p.Warming&&graph==0)Ink(g,"Sampling   "+p.Recent.Data.Count+" / 10",130,245,muted,14);
         var state=g.Save();g.SetClip(new Rectangle((int)(w*(1-reveal)),0,w,h));DrawHistory(g,p,w,bottom);g.Restore(state);
         Ink(g,"Last 60    "+p.LiveLost+" / "+p.Recent.Data.Count+" missed     •     5 min    "+p.WindowLost+" / "+p.History.Count+" missed",41,bottom+8,muted,13);
         Ink(g,"Session    "+p.Sent+" sent      "+p.Received+" received      "+p.Lost+" missed      "+p.Errors+" local errors",41,bottom+29,ink,14,true);
         Ink(g,"Both internet targets missed while router replied     "+comparison.Both+" / "+comparison.Count+" recent rounds",23,h-86,comparison.Both>0?amber:muted,14,true);
-        Ink(g,lastNote,23,h-65,lilac,13);
+        bool spike=session.ElapsedMilliseconds-p.LastSpike<8000;
+        Ink(g,spike?titles[selected]+" latency spike    "+p.SpikeMs+" ms":lastNote,23,h-65,spike?amber:lilac,13);
         Ink(g,"Timeout ms",23,h-31,muted,14);
     }
     void DrawHistory(Graphics g,ProbeStats p,int w,int bottom){
@@ -199,7 +214,7 @@ partial class Dashboard {
             if(i%2==0)Ink(g,(max*(4-i)/4).ToString("0.#")+unit,39,y-9,muted,12);
         }
         long now=session.ElapsedMilliseconds;
-        if(a.Count==0){Ink(g,"Waiting for a valid probe",130,top+5,muted);return;}
+        if(a.Count==0 && graph!=0){Ink(g,"Waiting for a valid probe",130,top+5,muted);return;}
         using(var pen=new Pen(mint,2))using(var dot=new SolidBrush(amber))using(var ok=new SolidBrush(mint)){
             PointF last=new PointF();long prior=long.MinValue;
             foreach(var v in a){
@@ -210,7 +225,7 @@ partial class Dashboard {
                     if(prior!=long.MinValue && v.At-prior<8000)g.DrawLine(pen,last,pt);
                     g.FillEllipse(ok,x-1,pt.Y-1,2,2);last=pt;prior=v.At;
                 }else prior=long.MinValue;
-                if(v.Ms<0)g.FillEllipse(dot,x-3,pt.Y-3,6,6);
+                if((v.Ms<0&&graph!=0)||(v.Ms<0&&n>=0)||(graph==1&&v.Spike))g.FillEllipse(dot,x-3,pt.Y-3,6,6);
             }
         }
     }
@@ -223,7 +238,7 @@ partial class Dashboard {
         f.Paint+=(o,e)=>{
             var g=e.Graphics;var p=probes[selected];
             Ink(g,titles[selected]+"    •    "+p.Health,11,7,HealthColor(p),14,true);
-            Ink(g,Delay(p)+"     "+ProbeStats.Percent(p.LiveLost,p.Recent.Data.Count)+" loss",166,7,ink,14,true);
+            Ink(g,Delay(p)+"     "+p.LivePercent+" loss",166,7,ink,14,true);
             Ink(g,"Down  "+values[0].Text+"      Up  "+values[1].Text,11,32,muted,14);
             Ink(g,status.Text,11,56,mint,13,true);
             Ink(g,activeGame==null?"Click to cycle targets":activeGame+"   "+gameClock.Elapsed.ToString(@"hh\:mm\:ss"),11,80,ink,13);

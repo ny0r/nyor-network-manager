@@ -18,7 +18,14 @@ class UiTests {
         if(monitor.Visible || !f.Controls.OfType<Label>().Any(l=>l.Text==ProbeStats.Percent(1,60)))throw new Exception("loss");
         keys["Gaming"].PerformClick();
         if(!f.Controls.OfType<Label>().Any(l=>l.Text.Contains("20 Mbps limit")))throw new Exception("gaming");
+        System.Threading.Thread.Sleep(1100);
         keys["Normal"].PerformClick();
+        keys["History"].PerformClick();
+        if(!f.Controls.OfType<Panel>().Where(p=>p.Visible).SelectMany(p=>p.Controls.OfType<ListBox>()).Any(l=>l.Items.Count>0))throw new Exception("history");
+        keys["Overlay"].PerformClick();Application.DoEvents();
+        if(!Application.OpenForms.Cast<Form>().Any(t=>t!=f&&t.TopMost))throw new Exception("overlay");
+        keys["Overlay"].PerformClick();
+        keys["Gaming and files"].PerformClick();
         if(!f.Controls.OfType<Label>().Any(l=>l.Text.Contains("No limit")))throw new Exception("restore");
         keys["Auto"].PerformClick();
         var input=f.Controls.OfType<TextBox>().First(t=>t.Text.Contains("dnplayer"));

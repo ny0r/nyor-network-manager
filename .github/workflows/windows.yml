@@ -1,0 +1,33 @@
+name: Windows launch check
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check published package and window
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Get-ChildItem downloads/*.zip | Sort-Object Name | Select-Object -Last 1
+          Expand-Archive $zip.FullName -DestinationPath package
+          $exe = Resolve-Path package/NYOR.exe
+          if ((Get-FileHash $exe).Hash -ne ((Get-Content package/SHA256.txt) -split ' ')[0]) { throw 'Invalid checksum' }
+          $p = Start-Process $exe -PassThru
+          try {
+            Start-Sleep -Seconds 7
+            $p.Refresh()
+            if ($p.HasExited -or !$p.Responding -or $p.MainWindowTitle -notlike 'NYOR*Network Manager*') {
+              Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-2)} -ErrorAction SilentlyContinue | Where-Object Message -like '*NYOR.exe*' | Format-List Message
+              Get-Content "$env:LOCALAPPDATA/NYOR/startup.log" -ErrorAction SilentlyContinue
+              throw "Unexpected launch state $($p.MainWindowTitle) $($p.ExitCode)"
+            }
+            Write-Output $p.MainWindowTitle
+          } finally { if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() } }
+      - name: Build and test with .NET Framework
+        if: always()
+        shell: cmd
+        run: call src\build.cmd

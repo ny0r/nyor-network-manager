@@ -71,6 +71,9 @@ impl Install {
             self.path(&self.previous),
             self.path(&self.marker),
         );
+        if staged == current || staged == previous || staged == marker {
+            return Err(UpdateError::Io("reserved update path".into()));
+        }
         if !current.is_file() {
             return Err(UpdateError::Io("current file is missing".into()));
         }
@@ -89,7 +92,9 @@ impl Install {
             Ok(())
         };
         if let Err(e) = swap() {
-            let _ = fs::remove_file(&marker);
+            if current.is_file() {
+                let _ = fs::remove_file(&marker);
+            }
             return Err(e.into());
         }
         Ok(())
@@ -189,6 +194,13 @@ mod tests {
         fs::write(&outside, b"new").unwrap();
         assert!(i.apply(&outside, "1.9.0").is_err());
         assert_eq!(read(&d, "nyor.exe"), "old");
+    }
+    #[test]
+    fn refuses_current_file_as_staged_update() {
+        let (d, i) = setup();
+        assert!(i.apply(&d.path().join("nyor.exe"), "1.9.0").is_err());
+        assert_eq!(read(&d, "nyor.exe"), "old");
+        assert!(!i.pending());
     }
     #[test]
     fn refuses_a_second_update_until_confirmed() {

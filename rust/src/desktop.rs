@@ -30,7 +30,7 @@ const MINT: Color32 = Color32::from_rgb(64, 220, 193);
 const GOLD: Color32 = Color32::from_rgb(255, 192, 101);
 const MUTED: Color32 = Color32::from_rgb(167, 169, 192);
 const NAMES: [&str; 3] = ["Router", "Cloudflare", "Google"];
-const PAGES: [&str; 7] = [
+const PAGES: [&str; 8] = [
     "Dashboard",
     "Network health",
     "Gaming & files",
@@ -38,6 +38,7 @@ const PAGES: [&str; 7] = [
     "Settings",
     "Performance",
     "Diagnostics",
+    "Security",
 ];
 fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     Frame::new()
@@ -170,6 +171,7 @@ pub struct App {
     log: VecDeque<String>,
     job: Option<Job>,
     url: String,
+    reveal_link: bool,
     message: String,
     fold: bool,
     dead: bool,
@@ -191,19 +193,22 @@ pub struct App {
 }
 impl App {
     pub fn new(ctx: &Context) -> Self {
+        Self::create(ctx, cfg!(test))
+    }
+    fn create(ctx: &Context, offline: bool) -> Self {
         let mut v = Visuals::dark();
         v.panel_fill = BG;
         v.selection.bg_fill = Color32::from_rgb(71, 61, 114);
         v.widgets.inactive.bg_fill = BORDER;
         v.override_text_color = Some(Color32::from_gray(238));
         ctx.set_visuals(v);
-        ctx.style_mut(|s| {
+        ctx.global_style_mut(|s| {
             s.spacing.item_spacing = vec2(12., 10.);
             s.spacing.button_padding = vec2(14., 8.);
             s.text_styles
                 .insert(TextStyle::Body, FontId::proportional(15.));
         });
-        let path = if cfg!(test) {
+        let path = if offline {
             None
         } else {
             dirs::data_local_dir().map(|p| p.join("NYOR-Rust").join("settings.json"))
@@ -233,12 +238,10 @@ impl App {
         }));
         let start = Instant::now();
         Self {
-            #[cfg(not(test))]
-            rx: crate::monitor::start(cfg.clone(), start),
-            #[cfg(test)]
-            rx: {
-                let _worker = crate::monitor::start;
+            rx: if offline {
                 std::sync::mpsc::channel().1
+            } else {
+                crate::monitor::start(cfg.clone(), start)
             },
             cfg,
             start,
@@ -254,6 +257,7 @@ impl App {
             log: Default::default(),
             job: None,
             url: String::new(),
+            reveal_link: false,
             message: String::new(),
             fold: pref.folded,
             dead: false,
@@ -270,7 +274,7 @@ impl App {
             timeline: Timeline::default(),
             profile: String::new(),
             profile_rate: 20,
-            tray: if cfg!(test) {
+            tray: if offline {
                 None
             } else {
                 crate::tray::Tray::new(ctx)
@@ -464,6 +468,21 @@ impl App {
             });
             chart(&mut cols[1], "Upload", &data(1), "Mbps", MINT, true);
         });
+        if let Some(p) = self.timeline.focus() {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(
+                    tint(p),
+                    format!(
+                        "{} / {} clear rounds",
+                        self.timeline.count(Pattern::Clear),
+                        self.timeline.0.len()
+                    ),
+                );
+                if ui.link("View diagnostics").clicked() {
+                    self.page = 6
+                }
+            });
+        }
         sub(
             ui,
             if cfg.adapter.is_empty() {
@@ -530,7 +549,7 @@ impl App {
             );
             sub(
                 ui,
-                "Files are saved with a unique name in Downloads on NTFS. No automatic opening.",
+                "2 GiB maximum · File header checked · Saved to NTFS Downloads without opening.",
             );
             if let Some(j) = &self.job {
                 progress(ui, j);
@@ -556,9 +575,17 @@ impl App {
             } else {
                 ui.add(
                     TextEdit::singleline(&mut self.url)
+                        .password(!self.reveal_link)
+                        .char_limit(8192)
                         .hint_text("https://")
                         .desired_width(f32::INFINITY),
                 );
+                ui.checkbox(&mut self.reveal_link, "Show full link");
+                if let Ok(link) = reqwest::Url::parse(self.url.trim()) {
+                    if let Some(host) = link.host_str() {
+                        sub(ui, format!("Source host    {host}"));
+                    }
+                }
                 if ui
                     .add_enabled(
                         !self.url.trim().is_empty(),
@@ -567,6 +594,7 @@ impl App {
                     .clicked()
                 {
                     self.message.clear();
+                    self.reveal_link = false;
                     self.job = Some(Job::start(std::mem::take(&mut self.url), self.rate()));
                 }
                 ui.label(&self.message);
@@ -690,7 +718,7 @@ fn progress(ui: &mut Ui, j: &Job) {
     }
 }
 impl eframe::App for App {
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.update_data();
         if let Some(t) = &self.tray {
             for action in t.events.try_iter() {
@@ -709,25 +737,34 @@ impl eframe::App for App {
                 }
             }
         }
-        if self.overlay {
-            self.show_overlay(ctx);
-        }
 
         ctx.request_repaint_after(Duration::from_millis(if self.job.is_some() {
             200
         } else {
             500
         }));
-        self.paint(ctx);
+    }
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        if self.overlay {
+            self.show_overlay(ui.ctx());
+        }
+        self.paint(ui);
     }
 }
 impl App {
-    fn paint(&mut self, ctx: &Context) {
-        SidePanel::left("rail")
+    fn paint(&mut self, root: &mut Ui) {
+        let ctx = root.ctx().clone();
+        Panel::left("rail")
             .resizable(false)
-            .exact_width(if self.fold { 76. } else { 184. })
+            .exact_size(if self.fold {
+                76.
+            } else if root.available_width() < 960. {
+                158.
+            } else {
+                184.
+            })
             .frame(Frame::new().fill(PANEL).inner_margin(12))
-            .show(ctx, |ui| {
+            .show_inside(root, |ui| {
                 ui.horizontal(|ui| {
                     if !self.fold {
                         big(ui, "NYOR", IRIS);
@@ -741,7 +778,10 @@ impl App {
                 ui.add_space(10.);
                 for (i, title) in PAGES.iter().enumerate() {
                     let active = self.page == i;
-                    let icon = ["◆", "♥", "▶", "↺", "⚙", "↗", "✚"][i];
+                    let icon = ["◆", "♥", "▶", "↺", "⚙", "↗", "✚", "✓"][i];
+                    let fade = ui
+                        .ctx()
+                        .animate_bool_with_time(Id::new(("nav", i)), active, 0.16);
                     let b = Button::new(
                         RichText::new(if self.fold {
                             icon.into()
@@ -754,11 +794,11 @@ impl App {
                             MUTED
                         }),
                     )
-                    .fill(if active {
-                        Color32::from_rgb(67, 59, 107)
-                    } else {
-                        PANEL
-                    })
+                    .fill(Color32::from_rgb(
+                        16 + (51. * fade) as u8,
+                        16 + (43. * fade) as u8,
+                        29 + (78. * fade) as u8,
+                    ))
                     .corner_radius(7);
                     if ui
                         .add_sized([ui.available_width(), 37.], b)
@@ -787,14 +827,14 @@ impl App {
                         if self.fold {
                             "Rust"
                         } else {
-                            "Rust   /   1.8.0 alpha 3"
+                            "Rust   /   1.8.0 alpha 4"
                         },
                     )
                 });
             });
         CentralPanel::default()
             .frame(Frame::new().fill(BG).inner_margin(20))
-            .show(ctx, |ui| {
+            .show_inside(root, |ui| {
                 ui.horizontal(|ui| {
                     big(ui, PAGES[self.page], Color32::WHITE);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -820,6 +860,7 @@ impl App {
                     2 => self.files(ui),
                     3 => self.sessions(ui),
                     6 => self.diagnostics(ui),
+                    7 => self.security(ui),
                     5 => self.performance(ui),
                     _ => self.settings(ui),
                 });
@@ -858,7 +899,7 @@ mod tests {
                 app.fold = fold;
                 for i in 0..PAGES.len() {
                     app.page = i;
-                    let result = ctx.run(
+                    let result = ctx.run_ui(
                         RawInput {
                             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
                             ..Default::default()
@@ -1092,10 +1133,10 @@ impl App {
                 .with_active(false)
                 .with_mouse_passthrough(true)
                 .with_position(pos),
-            move |ctx, _| {
+            move |root, _| {
                 CentralPanel::default()
                     .frame(Frame::new().fill(PANEL).inner_margin(9))
-                    .show(ctx, |ui| {
+                    .show_inside(root, |ui| {
                         hud.paint(ui, &line, &stats);
                     });
             },
@@ -1322,4 +1363,97 @@ impl HudView for Hud {
             ui.label(RichText::new(stats).size(14. * self.scale()).color(MUTED));
         }
     }
+}
+impl App {
+    fn security(&mut self, ui: &mut Ui) {
+        card(ui, |ui| {
+            sub(ui, "NYOR   /   1.8.0 Alpha 4");
+            big(ui, "Release on hold", GOLD);
+            ui.label("The 1.7.0 archive remains under review. Keep quarantined files isolated.");
+            sub(ui,"This panel describes application settings. It does not read your antivirus status.");
+        });
+        card(ui, |ui| {
+            ui.strong("Download safeguards");
+            for (name, value) in [
+                ("Transport", "Direct HTTPS only"),
+                ("Redirects", "Blocked"),
+                ("Size limit", "2 GiB per file"),
+                ("Automatic launch", "Off"),
+                ("Browser connection", "Disabled"),
+                ("Self-update", "Disabled"),
+            ] {
+                ui.horizontal(|ui| {
+                    sub(ui, name);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.colored_label(MINT, value);
+                    });
+                });
+            }
+            ui.separator();
+            sub(ui,"Format checks can catch mismatched files. They cannot guarantee that a download is safe.");
+        });
+        card(ui, |ui| {
+            ui.strong("Local data");
+            ui.label(if self.remember {
+                "Game session recording is on."
+            } else {
+                "Game session recording is off."
+            });
+            sub(ui,format!("{} saved game summaries. Links and CSV paths are excluded from saved settings.",self.journal.saved.len()));
+            if ui.button("Manage history").clicked() {
+                self.page = 3;
+                self.show_log = false
+            }
+        });
+    }
+}
+/// Exercise only synthetic inputs and headless UI. No external I/O or live adapters.
+pub fn offline_check() {
+    let ctx = Context::default();
+    let mut app = App::create(&ctx, true);
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.rx = rx;
+    let cfg = app.cfg.lock().unwrap().clone();
+    for t in 0..1200 {
+        let active = t % 60 < 30;
+        let probes = if t % 29 == 0 {
+            [Probe::Reply(0), Probe::Timeout, Probe::Timeout]
+        } else {
+            [Probe::Reply(0), Probe::Reply(10), Probe::Reply(11)]
+        };
+        tx.send(Round {
+            cfg: cfg.clone(),
+            at: t,
+            metrics: [Some(24.), Some(41.), None, None],
+            rates: Some([1., 0.5]),
+            game: active.then(|| "dnplayer.exe".to_owned()),
+            probes,
+            adapters: vec![],
+        })
+        .unwrap();
+        app.update_data();
+        assert_eq!(app.rate(), if active { 20 } else { 0 });
+        app.page = t as usize % PAGES.len();
+        app.fold = t / 8 % 2 == 0;
+        let size = if t / 16 % 2 == 0 {
+            vec2(860., 600.)
+        } else {
+            vec2(1150., 760.)
+        };
+        let frame = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                ..Default::default()
+            },
+            |ctx| app.paint(ctx),
+        );
+        assert!(!ctx
+            .tessellate(frame.shapes, frame.pixels_per_point)
+            .is_empty());
+    }
+    assert_eq!(app.health[1].samples.len(), 300);
+    assert_eq!(app.timeline.0.len(), 60);
+    assert_eq!(app.traffic.len(), 60);
+    assert_eq!(app.history.len(), 60);
+    assert!(app.log.len() <= 200 && app.path.is_none() && app.tray.is_none() && app.job.is_none());
 }

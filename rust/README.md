@@ -10,19 +10,20 @@ The distribution hold in [SECURITY.md](../SECURITY.md) remains in effect. The Ru
 | Network health | Concurrent Windows ICMP probes of the router, Cloudflare and Google, recent 60 samples, five minutes and session counts |
 | Gaming & files | LDPlayer defaults, editable process list, Auto, Gaming and Normal, one managed HTTPS transfer with pause, resume and cancellation |
 | History | Up to 200 recent events in memory and optional local game summaries |
+| Security | Release hold, download checks, browser status and local privacy controls |
 | Diagnostics | Latest 60 aligned rounds with timeout patterns and suggested checks |
 | Settings | Customize the overlay. Save router, timeout, adapter, target, sidebar state, game list, mode, cap and profiles |
 | Performance | CPU, RAM, busiest Windows 3D engine and optional frame rate with 60 samples per graph |
 
 The initial router is 192.168.110.1. All interfaces may count VPN traffic twice. Select a specific interface if needed. Probe errors are separate from timeouts. Jitter compares adjacent successful replies. Scores use the previous loss, delay and jitter formula after ten valid probes. They are estimates of ICMP quality.
 
-Game detection checks local process names. The default 20 Mbps cap is a pacing target for a NYOR file only. No router settings, system traffic, other apps or browser transfers are changed. Pauses and cancellation take effect between reads. File extension restrictions do not verify content. Direct links only, HTTPS with platform certificate checks, no redirects or automatic opening. The destination requires NTFS streams and hard links. Closing during a transfer can leave a partial file.
+Game detection checks local process names. The default 20 Mbps cap is a pacing target for a NYOR file only. No router settings, system traffic, other apps or browser transfers are changed. Pauses and cancellation take effect between reads. File extension restrictions do not verify content. Direct links only, HTTPS with platform certificate checks, no redirects or automatic opening. Downloads are capped at 2 GiB. A prefix check inspects up to 512 bytes before saving. The destination requires NTFS streams and hard links. Closing during a transfer can leave a partial file.
 
 No automatic migration, browser host, autorun or self-update in this alpha. Prior settings and history remain untouched. The root preview image is the C# design reference.
 
 ### Verification
 
-Use a Windows development environment with Rust and MSVC. CI runs cargo fmt --check, cargo test --locked and cargo check --locked --bin nyor. The layout fixture uses synthetic data and no live network workers. Cross-platform logic can also be checked with cargo test --locked --lib. Windows desktop interaction, actual network latency, file transfer throughput and Defender clearance remain separate checks before release.
+Use a Windows development environment with Rust and MSVC. CI runs cargo fmt --check, cargo test --locked and cargo check --locked --bin nyor. The layout fixture uses synthetic data and no live network workers. Cross-platform logic can also be checked with cargo test --locked --lib. Interactive Windows desktop testing, actual network latency, file transfer throughput and Defender clearance remain separate checks before release.
 
 ### Controls
 
@@ -57,3 +58,13 @@ These checks share the existing monitoring traffic. Three long-lived workers rep
 ### Browser integration review
 
 The legacy companion requests downloads, native messaging, local storage and alarms. It reports a browser label and counters. The Rust app registers no messaging host and exposes no browser command channel. The companion now reconciles download ownership after disconnection during an in-flight pause and ignores stale replies. The mock test covers this race and preserves a download already paused by the user. A browser crash between pause and ownership storage could still leave a download paused. Native host authentication, crash recovery and real Brave and Chrome tests remain open. Keep integration disabled.
+
+### Alpha 4 · Security and release checks
+
+Rust 1.95 or newer is required. The Windows font stack now uses skrifa through eframe 0.34.3. CI checks the target dependency graph for the retired ttf-parser package. Existing profile and history formats are unchanged.
+
+The download field masks links by default. Review the destination hostname before starting a transfer. Downloads use a per-file limit of 2 GiB even without a Content-Length header. The prefix check recognizes common format signatures and checks text samples for UTF-8. It can reject legitimate nonstandard formats and cannot detect every unsafe file. No download is opened automatically.
+
+CI builds a temporary Rust EXE and single-file inspection ZIP, verifies their content and scans both. The Windows runner verifies the EXE digest again before invoking its offline check. This mode uses 1,200 synthetic updates, eight headless pages, sidebar and size changes, game detection transitions, bounded histories and UI tessellation. It skips real network requests, user settings, tray registration and GPU display. The original quarantined version is never launched. No artifact is uploaded.
+
+Passing these checks does not lift the release hold. Authenticode signing, resolution of the original detection, interactive Windows testing and review of the final distribution package remain open.

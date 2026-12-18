@@ -11,6 +11,13 @@ mod transfer;
 mod tray;
 #[cfg(windows)]
 fn main() -> eframe::Result<()> {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--offline-check")
+    {
+        desktop::offline_check();
+        return Ok(());
+    }
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1150., 760.])

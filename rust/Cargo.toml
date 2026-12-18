@@ -1,8 +1,8 @@
 [package]
 name = "nyor"
-version = "1.8.0-alpha.3"
+version = "1.8.0-alpha.4"
 edition = "2021"
-rust-version = "1.90"
+rust-version = "1.95"
 publish = false
 
 [dependencies]
@@ -11,7 +11,7 @@ serde_json="1"
 tempfile="3"
 
 [target.'cfg(windows)'.dependencies]
-eframe = { version = "0.31.1", default-features = false, features = ["default_fonts","glow"] }
+eframe = { version = "0.34.3", default-features = false, features = ["default_fonts","glow"] }
 sysinfo = {version = "0.33.1", default-features = false, features=["network","system"]}
 windows-sys = {version="0.59", features=["Win32_NetworkManagement_IpHelper","Win32_Networking_WinSock","Win32_Foundation","Win32_System_Performance"]}
 reqwest = { version = "0.12", default-features=false, features=["blocking","native-tls"] }

@@ -73,6 +73,12 @@ jobs:
           sparse-checkout: rust
       - name: Check Rust formatting
         run: cargo fmt --check
+      - name: Check Windows font stack
+        shell: pwsh
+        run: |
+          $tree = cargo tree --locked --target x86_64-pc-windows-msvc --prefix none
+          if ($LASTEXITCODE -ne 0 -or ($tree -match '^ttf-parser ') -or !($tree -match '^skrifa ')) { throw 'Unexpected font dependencies' }
+          $tree -match '^skrifa '
       - name: Test core, offline dashboard and transfer safeguards
         run: cargo test --locked
       - name: Check Windows desktop entry point without running it
@@ -129,6 +135,24 @@ jobs:
           $hits = Get-MpThreatDetection | Where-Object { $_.Resources -match 'nyor' }
           if ($hits) { throw 'Defender reported an NYOR detection' }
           Write-Host 'No NYOR detection reported for the temporary Rust samples.'
+          "NYOR_SCAN_HASH=$hash" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Run only the scanned Rust binary in offline self-test mode
+        shell: powershell
+        timeout-minutes: 4
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = (Resolve-Path 'rust/target/release/nyor.exe').Path
+          if (!$env:NYOR_SCAN_HASH -or (Get-FileHash $bin).Hash -ne $env:NYOR_SCAN_HASH) { throw 'Unverified sample' }
+          $p = Start-Process -FilePath $bin -ArgumentList '--offline-check' -PassThru
+          if (!$p.WaitForExit(120000)) {
+            $p.Kill()
+            throw 'Offline check timed out'
+          }
+          $p.WaitForExit()
+          if ($p.ExitCode -ne 0) { throw "Offline check failed with code $($p.ExitCode)" }
+          if ((Get-FileHash $bin).Hash -ne $env:NYOR_SCAN_HASH) { throw 'Sample changed' }
+          if (Get-MpThreatDetection | Where-Object { $_.Resources -match 'nyor' }) { throw 'Detection during runtime check' }
+          Write-Host 'Offline Windows check passed for 1200 rounds across eight headless screens.'
       - name: Remove temporary samples
         if: always()
         shell: powershell

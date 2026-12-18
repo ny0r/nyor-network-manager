@@ -54,18 +54,9 @@ fn parse(input: &str) -> Result<Url> {
 }
 fn fetch(input: &str, c: &Control) -> Result<String> {
     let url = parse(input)?;
-    let ext = url
-        .path()
-        .rsplit('.')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if !matches!(
-        ext.as_str(),
-        "pdf" | "jpg" | "jpeg" | "png" | "mp4" | "mp3" | "webp" | "txt" | "csv"
-    ) {
-        return Err("File type unavailable during security review".into());
-    }
+    let ext = nyor::policy::extension(url.path())
+        .ok_or("File type unavailable during security review")?;
+    wait(c, 0)?;
     let mut r = Client::builder()
         .redirect(Policy::none())
         .timeout(Duration::from_secs(3600))
@@ -78,6 +69,18 @@ fn fetch(input: &str, c: &Control) -> Result<String> {
         return Err(format!("HTTP {} · Direct links only", r.status()).into());
     }
     let size = r.content_length();
+    if size.is_some_and(|n| n > nyor::policy::MAX_BYTES) {
+        return Err("File exceeds 2 GiB".into());
+    }
+    let mut header = Vec::with_capacity(512);
+    (&mut r)
+        .take(512)
+        .read_to_end(&mut header)
+        .map_err(|_| "Could not read file header")?;
+    if !nyor::policy::matches_header(&ext, &header) {
+        return Err("File header does not match the requested format".into());
+    }
+    let mut body = header.as_slice().chain(r);
     c.size.store(size.unwrap_or(0), Relaxed);
     let dir = dirs::download_dir().ok_or("Downloads folder unavailable")?;
     let name = format!(
@@ -97,7 +100,10 @@ fn fetch(input: &str, c: &Control) -> Result<String> {
         let mut buf = [0; 16384];
         loop {
             wait(c, 0)?;
-            let n = r.read(&mut buf)?;
+            let n = body.read(&mut buf).map_err(|_| "Transfer interrupted")?;
+            if !nyor::policy::check_size(c.bytes.load(Relaxed), n as u64) {
+                return Err("File exceeds 2 GiB".into());
+            }
             if n == 0 {
                 break;
             }

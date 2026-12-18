@@ -217,7 +217,9 @@ fn download(client: Client, url: Url, c: &Control, dir: &std::path::Path) -> Res
         fs::hard_link(&part, dir.join(&name))?;
         Ok(format!("Saved in Downloads · {name}"))
     })();
-    fs::remove_file(&part)?;
+    // Best-effort cleanup. A failed removal must not replace the transfer result,
+    // or a saved file would be reported as failed and a real error would be hidden.
+    let _ = fs::remove_file(&part);
     res
 }
 fn ready(c: &Control) -> Result<()> {

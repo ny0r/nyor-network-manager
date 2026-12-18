@@ -72,6 +72,54 @@ impl Timeline {
             .or_else(|| self.0.back().copied())
     }
 }
+/// Cloudflare observations sampled alongside adapter rates. Never infer an app
+/// or remote game server from byte counts.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LatencyGroup {
+    pub replies: u64,
+    pub misses: u64,
+    total_ms: u64,
+}
+impl LatencyGroup {
+    fn observe(&mut self, p: Probe) {
+        match p {
+            Reply(ms) => {
+                self.replies += 1;
+                self.total_ms += u64::from(ms);
+            }
+            Timeout => self.misses += 1,
+            Error => {}
+        }
+    }
+    pub fn mean(self) -> Option<f64> {
+        (self.replies > 0).then(|| self.total_ms as f64 / self.replies as f64)
+    }
+}
+#[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Comparison {
+    pub quiet: LatencyGroup,
+    pub busy: LatencyGroup,
+}
+impl Comparison {
+    pub fn observe(&mut self, p: Probe, rates: Option<[f64; 2]>) {
+        let Some([down, up]) = rates else { return };
+        if !down.is_finite() || down < 0. || !(0.0..=1.0).contains(&up) {
+            return;
+        }
+        if down <= 1. {
+            self.quiet.observe(p)
+        } else if down >= 5. {
+            self.busy.observe(p)
+        }
+    }
+    pub fn delta(self) -> Option<f64> {
+        if self.quiet.replies < 10 || self.busy.replies < 10 {
+            return None;
+        }
+        Some(self.busy.mean()? - self.quiet.mean()?)
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug, Default, PartialEq)]
 pub struct Session {
     pub game: String,
@@ -83,6 +131,8 @@ pub struct Session {
     pub total_ms: u64,
     pub peak: u32,
     pub both: u64,
+    #[serde(default)]
+    pub comparison: Comparison,
 }
 pub fn now() -> u64 {
     SystemTime::now()
@@ -171,6 +221,9 @@ impl Journal {
         }
     }
     pub fn update(&mut self, game: Option<&str>, at: u64, p: [Probe; 3]) {
+        self.sample(game, at, p, None)
+    }
+    pub fn sample(&mut self, game: Option<&str>, at: u64, p: [Probe; 3], rates: Option<[f64; 2]>) {
         let changed = self.current.as_ref().map(|s| s.game.as_str()) != game;
         if changed {
             if let Some(mut s) = self.current.take() {
@@ -188,6 +241,7 @@ impl Journal {
         if let Some(s) = &mut self.current {
             s.seconds = at.saturating_sub(self.start);
             s.add(p);
+            s.comparison.observe(p[1], rates);
         }
         if changed || self.current.is_some() && at.saturating_sub(self.checkpoint) >= 60 {
             self.checkpoint = at;

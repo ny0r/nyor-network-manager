@@ -4,7 +4,7 @@ use crate::{
 };
 use eframe::egui::*;
 use nyor::{
-    insights::{now, Journal, Pattern, Timeline, KINDS},
+    insights::{now, Comparison, Journal, Pattern, Timeline, KINDS},
     prefs::Hud,
 };
 use nyor::{
@@ -185,6 +185,7 @@ pub struct App {
     overlay: bool,
     hud: Hud,
     timeline: Timeline,
+    comparison: Comparison,
     journal: Journal,
     remember: bool,
     confirm: bool,
@@ -294,6 +295,7 @@ impl App {
             confirm: false,
             show_log: false,
             timeline: Timeline::default(),
+            comparison: Comparison::default(),
             profile: String::new(),
             profile_rate: 20,
             tray: if offline {
@@ -342,8 +344,10 @@ impl App {
             }
             drop(cfg);
             self.timeline.add(r.probes);
+            self.comparison.observe(r.probes[1], r.rates);
             if self.remember {
-                self.journal.update(r.game.as_deref(), r.at, r.probes);
+                self.journal
+                    .sample(r.game.as_deref(), r.at, r.probes, r.rates);
             }
             self.metrics = r.metrics;
             self.history.push_back(r.metrics);
@@ -763,6 +767,7 @@ impl App {
                     cfg.router = ip.unwrap();
                     self.health[0] = Health::default();
                     self.timeline = Timeline::default();
+                    self.comparison = Comparison::default();
                 }
             });
             if ui
@@ -774,6 +779,7 @@ impl App {
                 .changed()
             {
                 self.timeline = Timeline::default();
+                self.comparison = Comparison::default();
             }
             let old = cfg.adapter.clone();
             ComboBox::from_label("Network adapter")
@@ -790,6 +796,7 @@ impl App {
                 });
             if old != cfg.adapter {
                 self.traffic.clear();
+                self.comparison = Comparison::default();
             }
         });
         card(ui, |ui| {
@@ -1067,6 +1074,7 @@ mod tests {
             let mut app = App::new(&ctx);
             app.hud.size = 2;
             app.hud.jitter = true;
+            app.hud.traffic = true;
             for t in 0..60 {
                 for h in &mut app.health {
                     h.add(t, Probe::Reply(12));
@@ -1076,6 +1084,10 @@ mod tests {
                 app.timeline
                     .add([Probe::Reply(0), Probe::Timeout, Probe::Timeout]);
             }
+            assert!(app.hud_text().2.contains("13.0"));
+            assert!(app.hud_text().2.contains("No cap"));
+            app.game = Some("dnplayer.exe".into());
+            assert!(app.hud_text().2.contains("20 Mbps"));
             for fold in [true, false] {
                 app.fold = fold;
                 for i in 0..PAGES.len() {
@@ -1199,7 +1211,7 @@ impl App {
             }
         });
     }
-    fn hud_text(&self) -> (String, String) {
+    fn hud_text(&self) -> (String, String, String) {
         let health = &self.health[self.target];
         let mut line = format!(
             "{}   •   {}   •   {} loss",
@@ -1232,9 +1244,24 @@ impl App {
         }
         if self.dead {
             line = "Monitoring stopped".into();
-            return (line, String::new());
+            return (line, String::new(), String::new());
         }
-        (line, stats)
+        let traffic = if self.hud.traffic {
+            let speeds = self.traffic.back().copied().flatten().map_or_else(
+                || "No adapter data".into(),
+                |[down, up]| format!("↓ {down:.1}   ↑ {up:.1} Mbps"),
+            );
+            let rate = self.rate();
+            let cap = if rate == 0 {
+                "No cap".to_owned()
+            } else {
+                format!("{rate} Mbps")
+            };
+            format!("{speeds}    •    NYOR {cap}")
+        } else {
+            String::new()
+        };
+        (line, stats, traffic)
     }
     fn hud_controls(&mut self, ui: &mut Ui) {
         card(ui, |ui| {
@@ -1271,6 +1298,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.checkbox(&mut self.hud.hardware, "Hardware & FPS");
                 ui.checkbox(&mut self.hud.jitter, "Jitter");
+                ui.checkbox(&mut self.hud.traffic, "Traffic & NYOR cap");
                 if ui
                     .checkbox(&mut self.hud.auto, "Follow game detection")
                     .changed()
@@ -1279,16 +1307,17 @@ impl App {
                     self.overlay = self.game.is_some();
                 }
             });
-            let (line, stats) = self.hud_text();
-            self.hud.paint(ui, &line, &stats);
+            let (line, stats, traffic) = self.hud_text();
+            self.hud.paint(ui, &line, &stats, &traffic);
         });
     }
     fn show_overlay(&self, ctx: &Context) {
-        let (line, stats) = self.hud_text();
+        let (line, stats, traffic) = self.hud_text();
         let hud = self.hud;
         let scale = hud.scale();
         let w = if hud.jitter { 492. } else { 376. } * scale;
-        let h = if hud.hardware { 76. } else { 48. } * scale;
+        let h = (48. + if hud.hardware { 28. } else { 0. } + if hud.traffic { 28. } else { 0. })
+            * scale;
         let monitor = ctx
             .input(|i| i.viewport().monitor_size)
             .unwrap_or(vec2(1024., 720.));
@@ -1320,7 +1349,7 @@ impl App {
                 CentralPanel::default()
                     .frame(Frame::new().fill(PANEL).inner_margin(9))
                     .show_inside(root, |ui| {
-                        hud.paint(ui, &line, &stats);
+                        hud.paint(ui, &line, &stats, &traffic);
                     });
             },
         );
@@ -1424,6 +1453,9 @@ impl App {
                     "—".into()
                 };
                 sub(ui,format!("Average {avg}   •   Peak {peak}   •   Missed {} / {}   •   Both {}   •   Errors {}",s.misses,s.replies.saturating_add(s.misses),s.both,s.errors));
+                if s.comparison != Comparison::default() {
+                    show_comparison(ui, s.comparison);
+                }
             });
         }
     }
@@ -1448,6 +1480,18 @@ impl App {
                 ui.label(f.advice());
             } else {
                 sub(ui, "Waiting for the first monitoring round…");
+            }
+        });
+        card(ui, |ui| {
+            ui.strong("Cloudflare ping during downloads");
+            sub(
+                ui,
+                "Since reset · Quiet ≤1 Mbps down · Busy ≥5 Mbps down · Both require ≤1 Mbps up",
+            );
+            show_comparison(ui, self.comparison);
+            sub(ui,"Uses adapter traffic from all apps. These measurements cannot identify the cause of lag.");
+            if ui.small_button("Restart comparison").clicked() {
+                self.comparison = Comparison::default();
             }
         });
         card(ui, |ui| {
@@ -1507,6 +1551,7 @@ impl App {
                 }
                 if ui.button("Reset timeline").clicked() {
                     self.timeline = Timeline::default();
+                    self.comparison = Comparison::default();
                 }
             });
         });
@@ -1517,6 +1562,27 @@ impl Drop for App {
         if self.journal.current.is_some() {
             self.journal.flush();
         }
+    }
+}
+fn show_comparison(ui: &mut Ui, c: Comparison) {
+    ui.horizontal_wrapped(|ui| {
+        for (label, bucket) in [("Quiet", c.quiet), ("Busy", c.busy)] {
+            let value = bucket
+                .mean()
+                .map_or_else(|| "—".to_string(), |v| format!("{v:.1} ms"));
+            sub(
+                ui,
+                format!(
+                    "{label}  {value}  ·  {} replies, {} missed",
+                    bucket.replies, bucket.misses
+                ),
+            );
+        }
+    });
+    if let Some(delta) = c.delta() {
+        ui.colored_label(IRIS, format!("Busy minus quiet   {delta:+.1} ms"));
+    } else {
+        sub(ui, "Comparison needs 10 replies in each group.");
     }
 }
 fn tint(p: Pattern) -> Color32 {
@@ -1530,18 +1596,25 @@ fn tint(p: Pattern) -> Color32 {
 }
 trait HudView {
     fn scale(&self) -> f32;
-    fn paint(&self, ui: &mut Ui, line: &str, stats: &str);
+    fn paint(&self, ui: &mut Ui, line: &str, stats: &str, traffic: &str);
 }
 impl HudView for Hud {
     fn scale(&self) -> f32 {
         [0.86, 1., 1.18][self.size]
     }
-    fn paint(&self, ui: &mut Ui, line: &str, stats: &str) {
+    fn paint(&self, ui: &mut Ui, line: &str, stats: &str, traffic: &str) {
         ui.label(
             RichText::new(line)
                 .size(15. * self.scale())
                 .color([MINT, IRIS, GOLD][self.color]),
         );
+        if !traffic.is_empty() {
+            ui.label(
+                RichText::new(traffic)
+                    .size(14. * self.scale())
+                    .color(Color32::WHITE),
+            );
+        }
         if self.hardware {
             ui.label(RichText::new(stats).size(14. * self.scale()).color(MUTED));
         }

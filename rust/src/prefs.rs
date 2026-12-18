@@ -170,6 +170,7 @@ pub struct Hud {
     pub color: usize,
     pub hardware: bool,
     pub jitter: bool,
+    pub traffic: bool,
     pub auto: bool,
 }
 impl Default for Hud {
@@ -180,6 +181,7 @@ impl Default for Hud {
             color: 0,
             hardware: true,
             jitter: false,
+            traffic: false,
             auto: false,
         }
     }

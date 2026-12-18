@@ -100,3 +100,11 @@ Publisher verification is read-only. Run Verify-Signer.ps1 with -Path and -Expec
 The Windows x64 MSVC build uses the Windows SDK resource compiler to embed the ten-size ICO. The sidebar, window and tray use PNG renders of the same vector mark. Select the mark when the navigation is collapsed to expand it. Windows CI extracts the executable icon after the Defender scan and checks the two brand colors.
 
 Transfer pacing now accounts for short timer overruns between writes. A Windows loopback test interrupts a text file halfway through, removes the simulated gaming cap and checks the resumed contents, Internet zone tag and temporary file cleanup. A second test changes the validator and expects recovery to refuse the file. These tests exercise local writes using a test-only HTTP server. App links still require HTTPS. Local throughput is independent of ISP speeds or game performance.
+
+### Alpha 8 · Ping and download activity
+
+In Settings, enable **Traffic & NYOR cap** and save to add the selected adapter's download and upload rates and the current managed transfer limit to the overlay. The cap only applies to NYOR downloads. Earlier settings leave this optional line off.
+
+Diagnostics compares Cloudflare replies when download traffic is at most 1 Mbps with replies at 5 Mbps or more. Both groups exclude uploads above 1 Mbps, missing rates and local errors. Timeouts are counted separately. The difference appears after ten successful replies in each group. Restart the comparison to measure a fresh interval. Changing the adapter, router or timeout also resets the live comparison.
+
+History keeps independent totals for each detected game if recording is enabled. Old summaries have no traffic breakdown. A game summary covers the whole session even if the live comparison is reset. The rates cover all apps on the selected interfaces. Cloudflare ping cannot establish the game's latency or the cause of a slowdown.

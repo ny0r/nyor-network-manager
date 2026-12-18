@@ -80,3 +80,63 @@ fn themes_and_older_settings() {
     let restored = Prefs::load(&p).unwrap();
     assert_eq!((restored.theme, restored.accent), (0, None));
 }
+
+#[test]
+fn compare_only_valid_download_rounds() {
+    use nyor::{insights::Comparison, Probe::*};
+    let mut c = Comparison::default();
+    for rates in [
+        None,
+        Some([2., 0.]),
+        Some([6., 2.]),
+        Some([f64::NAN, 0.]),
+        Some([-1., 0.]),
+    ] {
+        c.observe(Reply(200), rates);
+    }
+    c.observe(Error, Some([8., 0.]));
+    assert_eq!(c, Comparison::default());
+    for _ in 0..10 {
+        c.observe(Reply(11), Some([1., 1.]));
+        c.observe(Timeout, Some([5., 1.]));
+    }
+    for _ in 0..9 {
+        c.observe(Reply(42), Some([5., 1.]));
+    }
+    assert_eq!(c.delta(), None);
+    c.observe(Reply(42), Some([5., 1.]));
+    assert_eq!(c.delta(), Some(31.));
+    assert_eq!(c.busy.misses, 10);
+}
+
+#[test]
+fn old_sessions_and_hud_remain_readable() {
+    use nyor::{
+        insights::{Comparison, Session},
+        prefs::Hud,
+    };
+    let mut row = serde_json::to_value(Session::default()).unwrap();
+    row.as_object_mut().unwrap().remove("comparison");
+    assert_eq!(
+        serde_json::from_value::<Session>(row).unwrap().comparison,
+        Comparison::default()
+    );
+    let mut hud = serde_json::to_value(Hud::default()).unwrap();
+    hud.as_object_mut().unwrap().remove("traffic");
+    assert!(!serde_json::from_value::<Hud>(hud).unwrap().traffic);
+}
+
+#[test]
+fn per_game_traffic_groups_are_separate_and_saved() {
+    use nyor::Probe::Reply;
+    let dir = tempfile::tempdir().unwrap();
+    let path = Some(dir.path().join("games.json"));
+    let mut j = Journal::open(path.clone());
+    j.sample(Some("A"), 1, [Reply(11); 3], Some([0., 0.]));
+    j.sample(Some("B"), 2, [Reply(30); 3], Some([6., 0.]));
+    j.sample(None, 3, [Reply(12); 3], None);
+    let saved = Journal::open(path).saved;
+    assert_eq!(saved[0].comparison.busy.mean(), Some(30.));
+    assert_eq!(saved[0].comparison.quiet.mean(), None);
+    assert_eq!(saved[1].comparison.quiet.mean(), Some(11.));
+}

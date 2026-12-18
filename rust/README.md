@@ -155,7 +155,7 @@ Choose a target to see its ping history, jitter and recent loss. The three rings
 
 ### Update engine core (not active)
 
-`update`, `rollback` and the settings `schema` field are library code only. Nothing calls the engine, no network or launch code exists in it, and CI enforces both. Release metadata must carry a detached Ed25519 signature that verifies against `update::TRUSTED_KEYS`, which is empty until the publisher commits a public key. Downloads are checked for size and SHA-256, installs keep the previous file and a settings snapshot, and an unconfirmed update is undone at the next start. Authenticode verification with `Verify-Signer.ps1` and a Windows install path remain before any release, and the hold in SECURITY.md is unchanged.
+`update`, `rollback` and the settings `schema` field are library code only. Nothing calls the engine, no network or launch code exists in it, and CI enforces both. Release metadata must carry a detached Ed25519 signature that verifies against `update::TRUSTED_KEYS`, which is empty until the publisher commits a public key. Downloads are checked for size and SHA-256, installs keep the previous file and a settings snapshot, and an unconfirmed update is undone at the next start. A Windows install path remains before any release. Authenticode publisher signing is deferred, so `Verify-Signer.ps1` is optional for now, and the hold in SECURITY.md is unchanged.
 
 #### Release signing procedure
 
@@ -164,4 +164,12 @@ Choose a target to see its ping history, jitter and recent loss. The three rings
 3. For each release, publish `release.json` (schema 1) and sign it with `release_tool sign`. Publish the hex output as `release.json.sig`. Always run `release_tool check` against the published bytes before announcing.
 4. To rotate, add the new public key beside the old one, ship that build, then remove the old key in a later release.
 
-The signature covers the exact manifest bytes, so any later edit invalidates it. A signed manifest still requires the SHA-256 match and, before installation, the Authenticode check. None of this lifts the hold in SECURITY.md.
+The signature covers the exact manifest bytes, so any later edit invalidates it. A signed manifest still requires the SHA-256 match before installation. None of this lifts the hold in SECURITY.md.
+
+#### Release checklist while Authenticode is deferred
+
+1. Build in CI and note the run, which scans the exe and ZIP with Microsoft Defender.
+2. Publish the SHA-256 of every file beside the download.
+3. Sign `release.json` offline and run `release_tool check` on the published bytes.
+4. State in the release notes that the build is unsigned, so Windows shows an unknown publisher and SmartScreen may warn. Link the scan run.
+5. When a certificate is obtained (an OV certificate or SignPath Foundation for open source), sign `nyor.exe` with a timestamp and verify it with `Verify-Signer.ps1 -ExpectedThumbprint <thumbprint>` before the manifest is signed.

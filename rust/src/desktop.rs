@@ -166,7 +166,7 @@ fn chart(
             let i = ((r.right() - 3. - pos.x) / step).round().clamp(0., 59.) as usize;
             if i < v.len() {
                 let x = r.right() - 3. - i as f32 * step;
-                p.vline(x, r.y_range(), Stroke::new(1., c));
+                p.vline(x, r.y_range(), Stroke::new(1_f32, c));
                 let value = v[v.len() - 1 - i]
                     .map_or_else(|| "No reading".to_string(), |n| format!("{n:.2} {unit}"));
                 response.on_hover_text(format!("{i} rounds ago   ·   {value}"));

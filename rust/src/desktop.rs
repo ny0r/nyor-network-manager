@@ -773,39 +773,69 @@ impl App {
                         self.fold = !self.fold
                     }
                 });
-                ui.add_space(18.);
+                ui.spacing_mut().item_spacing.y = 7.;
+                ui.spacing_mut().button_padding = vec2(6., 7.);
+                ui.add_space(12.);
                 ui.separator();
                 ui.add_space(10.);
                 for (i, title) in PAGES.iter().enumerate() {
                     let active = self.page == i;
-                    let icon = ["◆", "♥", "▶", "↺", "⚙", "↗", "✚", "✓"][i];
                     let fade = ui
                         .ctx()
                         .animate_bool_with_time(Id::new(("nav", i)), active, 0.16);
-                    let b = Button::new(
-                        RichText::new(if self.fold {
-                            icon.into()
+                    let label = if ui.available_width() < 150. {
+                        [
+                            "Dashboard",
+                            "Health",
+                            "Gaming",
+                            "History",
+                            "Settings",
+                            "Performance",
+                            "Diagnostics",
+                            "Security",
+                        ][i]
+                    } else {
+                        *title
+                    };
+                    let response = ui
+                        .add_sized(
+                            [ui.available_width(), 37.],
+                            Button::new("")
+                                .fill(Color32::from_rgb(
+                                    16 + (51. * fade) as u8,
+                                    16 + (43. * fade) as u8,
+                                    29 + (78. * fade) as u8,
+                                ))
+                                .corner_radius(7),
+                        )
+                        .on_hover_text(*title);
+                    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, *title));
+                    let c = if active || response.hovered() {
+                        Color32::WHITE
+                    } else {
+                        MUTED
+                    };
+                    let mid = response.rect.center();
+                    let anchor = pos2(
+                        if self.fold {
+                            mid.x
                         } else {
-                            format!("{icon}   {title}")
-                        })
-                        .color(if active {
-                            Color32::WHITE
-                        } else {
-                            MUTED
-                        }),
-                    )
-                    .fill(Color32::from_rgb(
-                        16 + (51. * fade) as u8,
-                        16 + (43. * fade) as u8,
-                        29 + (78. * fade) as u8,
-                    ))
-                    .corner_radius(7);
-                    if ui
-                        .add_sized([ui.available_width(), 37.], b)
-                        .on_hover_text(*title)
-                        .clicked()
-                    {
-                        self.page = i
+                            response.rect.left() + 17.
+                        },
+                        mid.y,
+                    );
+                    nav_icon(ui.painter(), anchor, i, c);
+                    if !self.fold {
+                        ui.painter().text(
+                            anchor + vec2(17., 0.),
+                            Align2::LEFT_CENTER,
+                            label,
+                            FontId::proportional(14.),
+                            c,
+                        );
+                    }
+                    if response.clicked() {
+                        self.page = i;
                     }
                 }
                 if ui
@@ -1456,4 +1486,73 @@ pub fn offline_check() {
     assert_eq!(app.traffic.len(), 60);
     assert_eq!(app.history.len(), 60);
     assert!(app.log.len() <= 200 && app.path.is_none() && app.tray.is_none() && app.job.is_none());
+}
+fn nav_icon(p: &Painter, o: Pos2, index: usize, color: Color32) {
+    let stroke = Stroke::new(1.5_f32, color);
+    let line = |points: &[(f32, f32)]| {
+        for pair in points.windows(2) {
+            p.line_segment(
+                [
+                    o + vec2(pair[0].0, pair[0].1),
+                    o + vec2(pair[1].0, pair[1].1),
+                ],
+                stroke,
+            );
+        }
+    };
+    match index {
+        0 => {
+            for x in [-4., 4.] {
+                for y in [-4., 4.] {
+                    p.rect_filled(
+                        Rect::from_center_size(o + vec2(x, y), vec2(6., 6.)),
+                        1.,
+                        color,
+                    );
+                }
+            }
+        }
+        1 => line(&[
+            (-8., 0.),
+            (-4., 0.),
+            (-2., -6.),
+            (2., 6.),
+            (4., 0.),
+            (8., 0.),
+        ]),
+        2 => line(&[(-5., -7.), (6., 0.), (-5., 7.), (-5., -7.)]),
+        3 => {
+            p.circle_stroke(o, 7., stroke);
+            line(&[(0., -5.), (0., 0.), (4., 2.)]);
+        }
+        4 => {
+            for (x, y) in [(3., -5.), (-3., 0.), (2., 5.)] {
+                line(&[(-7., y), (7., y)]);
+                p.circle_filled(o + vec2(x, y), 2., color);
+            }
+        }
+        5 => {
+            for (x, y) in [(-5., -1.), (0., -7.), (5., -4.)] {
+                line(&[(x, 6.), (x, y)]);
+            }
+        }
+        6 => {
+            p.circle_stroke(o - vec2(2., 2.), 5.5, stroke);
+            line(&[(2., 2.), (7., 7.)]);
+        }
+        _ => {
+            line(&[
+                (0., -8.),
+                (6., -5.),
+                (6., 2.),
+                (4., 5.),
+                (0., 8.),
+                (-4., 5.),
+                (-6., 2.),
+                (-6., -5.),
+                (0., -8.),
+            ]);
+            line(&[(-3., 0.), (-1., 2.), (3., -2.)]);
+        }
+    }
 }

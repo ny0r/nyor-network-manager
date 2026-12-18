@@ -1,6 +1,6 @@
 # NYOR for Windows · Rust source preview
 
-![Performance workspace rendered offline with simulated measurements](performance.png)
+![Alpha 4 security panel rendered offline](security.png)
 
 The distribution hold in [SECURITY.md](../SECURITY.md) remains in effect. The Rust project has no dependency on the old executable or its updater. Changing languages does not resolve the original alert.
 

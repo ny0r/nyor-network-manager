@@ -20,9 +20,46 @@ impl Stage {
 }
 
 #[derive(Default)]
+struct Reference {
+    history: VecDeque<u32>,
+    missing: u8,
+}
+impl Reference {
+    fn median(&self) -> Option<u32> {
+        if self.history.len() < 10 {
+            return None;
+        }
+        let mut values: Vec<_> = self.history.iter().copied().collect();
+        values.sort_unstable();
+        Some(values[values.len() / 2])
+    }
+    fn sample(&mut self, probe: Probe, threshold: u32, train: bool) {
+        if let Probe::Reply(ms) = probe {
+            self.missing = 0;
+            if train
+                && self
+                    .median()
+                    .is_none_or(|n| ms.saturating_sub(n) < threshold)
+            {
+                self.history.push_back(ms);
+                if self.history.len() > 30 {
+                    self.history.pop_front();
+                }
+            }
+        } else {
+            self.missing = self.missing.saturating_add(1);
+            if self.missing >= 15 {
+                self.history.clear();
+            }
+        }
+    }
+}
+
+#[derive(Default)]
 pub struct Guard {
     pub stage: Stage,
-    history: VecDeque<u32>,
+    refs: [Reference; 2],
+    active: usize,
     last: Option<u64>,
     elevated: u8,
     severe: u8,
@@ -31,12 +68,29 @@ pub struct Guard {
 }
 impl Guard {
     pub fn baseline(&self) -> Option<u32> {
-        if self.history.len() < 10 {
-            return None;
+        self.refs[self.active].median()
+    }
+    pub fn source(&self) -> &'static str {
+        ["Cloudflare", "Google"][self.active]
+    }
+    pub fn status(&self) -> String {
+        let r = &self.refs[self.active];
+        if r.missing >= 15 {
+            return "No usable ping replies · keeping the configured limit".into();
         }
-        let mut values: Vec<_> = self.history.iter().copied().collect();
-        values.sort_unstable();
-        Some(values[values.len() / 2])
+        if let Some(ms) = self.baseline() {
+            format!(
+                "{} · baseline {ms} ms · {}",
+                self.source(),
+                self.stage.title()
+            )
+        } else {
+            format!(
+                "{} · learning baseline · {} / 10 replies",
+                self.source(),
+                r.history.len()
+            )
+        }
     }
     pub fn rate(&self, base: u32) -> u32 {
         if self.stage == Stage::Full {
@@ -47,25 +101,45 @@ impl Guard {
     }
     pub fn observe(&mut self, at: u64, probes: [Probe; 3], threshold: u32) {
         use Probe::*;
-        if self.last.is_some_and(|last| at < last || at - last > 10) {
-            // Do not count missing rounds toward recovery.
+        if self.last.is_some_and(|t| at < t || at - t > 10) {
+            *self = Self::default();
+        }
+        self.last = Some(at);
+        let prior = [self.refs[0].median(), self.refs[1].median()];
+        for (i, r) in self.refs.iter_mut().enumerate() {
+            r.sample(
+                probes[i + 1],
+                threshold,
+                self.stage == Stage::Full || prior[i].is_none(),
+            );
+        }
+        // Switch only to a responsive target with its own established reference.
+        let other = 1 - self.active;
+        if (self.refs[self.active].missing >= 3 || self.baseline().is_none())
+            && self.refs[other].missing == 0
+            && self.refs[other].median().is_some()
+        {
+            self.active = other;
             self.elevated = 0;
             self.severe = 0;
             self.stable = 0;
             self.missed = 0;
-            if self.stage == Stage::Full {
-                self.history.clear()
-            }
         }
-        self.last = Some(at);
-        let baseline = self.baseline();
+        if self.baseline().is_none() {
+            self.stage = Stage::Full;
+            self.elevated = 0;
+            self.severe = 0;
+            self.stable = 0;
+            self.missed = 0;
+            return;
+        }
         let both = matches!(probes, [Reply(_), Timeout, Timeout]);
         self.missed = if both {
             self.missed.saturating_add(1)
         } else {
             0
         };
-        let delta = match (baseline, probes[1]) {
+        let delta = match (prior[self.active], probes[self.active + 1]) {
             (Some(normal), Reply(ms)) => Some(ms.saturating_sub(normal)),
             _ => None,
         };
@@ -81,22 +155,12 @@ impl Guard {
         } else {
             0
         };
-        let stable =
-            matches!(probes[1], Reply(_)) && delta.is_none_or(|d| d < threshold.div_ceil(2));
+        let stable = delta.is_some_and(|d| d < threshold.div_ceil(2));
         self.stable = if self.stage != Stage::Full && stable {
             self.stable.saturating_add(1)
         } else {
             0
         };
-        // Never train the baseline on sustained spikes.
-        if self.stage == Stage::Full && !high {
-            if let Reply(ms) = probes[1] {
-                self.history.push_back(ms);
-                if self.history.len() > 30 {
-                    self.history.pop_front();
-                }
-            }
-        }
         if self.severe >= 3 || self.missed >= 3 {
             self.stage = Stage::Paused;
         } else if self.elevated >= 2 && self.stage == Stage::Full {
@@ -206,8 +270,9 @@ mod tests {
             g.observe(t, [Reply(10); 3], 40);
         }
         g.observe(50, [Reply(10); 3], 40);
-        assert_eq!(g.stable, 1);
-        assert_eq!(g.stage, Stage::Paused);
+        assert_eq!(g.stable, 0);
+        assert_eq!(g.stage, Stage::Full);
+        assert_eq!(g.baseline(), None);
     }
     #[test]
     fn pairs_expire_and_constant_values_have_no_correlation() {
@@ -242,6 +307,6 @@ mod tests {
         }
         assert_eq!(g.baseline(), Some(12));
         assert_eq!(g.stage, Stage::Paused);
-        assert_eq!(g.history.len(), 30);
+        assert_eq!(g.refs[0].history.len(), 30);
     }
 }

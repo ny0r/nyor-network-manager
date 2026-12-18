@@ -389,8 +389,12 @@ impl App {
             }
             self.pairs.add(r.metrics[3], r.probes[1]);
             if self.adaptive && self.base_rate() > 0 {
+                let source = self.guard.source();
                 let before = self.guard.stage;
                 self.guard.observe(r.at, r.probes, self.hud.spike_ms);
+                if source != self.guard.source() {
+                    self.event(format!("Adaptive ping source · {}", self.guard.source()));
+                }
                 if before != self.guard.stage {
                     self.event(format!("Adaptive pacing · {}", self.guard.stage.title()));
                 }
@@ -602,6 +606,7 @@ impl App {
                 ui,
                 self.game.as_deref().unwrap_or("No matching game running"),
             );
+            let gaming = self.base_rate() > 0;
             let mut cfg = self.cfg.lock().unwrap();
             sub(ui, "Game processes · comma separated");
             ui.add(
@@ -629,7 +634,12 @@ impl App {
             }
             if self.adaptive {
                 sub(ui,"Two high replies halve the cap. Three severe spikes or three dual timeouts pause downloads. Five stable replies restore each step.");
-                ui.colored_label(GOLD, self.guard.stage.title());
+                if gaming {
+                    ui.colored_label(GOLD, self.guard.status());
+                } else {
+                    sub(ui, "Waiting for gaming mode");
+                }
+                sub(ui,"Without a baseline, the configured cap stays in effect. After 15 missing replies the automatic hold clears.");
                 sub(ui,"Switch to Normal or turn this off to clear an automatic hold. Manual pauses stay in place.");
             }
             sub(ui,"Auto applies the limit while a listed process runs. Normal removes it. Only NYOR transfers are affected.");
@@ -1268,12 +1278,9 @@ impl App {
                 ui.strong("Gaming performance");
                 sub(ui, self.game.as_deref().unwrap_or("No matching game"));
                 if self.adaptive && self.base_rate() > 0 {
-                    ui.colored_label(GOLD, self.guard.stage.title());
+                    ui.colored_label(GOLD, self.guard.status());
                     if self.guard.stage != Stage::Full {
                         sub(ui, format!("Recovery  {} / 5", self.guard.stable));
-                    }
-                    if let Some(ms) = self.guard.baseline() {
-                        sub(ui, format!("Baseline  {ms} ms"));
                     }
                 }
             });
@@ -1742,7 +1749,7 @@ impl App {
             if ui.small_button("Restart comparison").clicked() {
                 self.comparison = Comparison::default();
                 self.detector = Detector::default();
-                self.guard = Guard::default();
+
                 self.alert = None;
             }
         });
@@ -1805,7 +1812,7 @@ impl App {
                     self.timeline = Timeline::default();
                     self.comparison = Comparison::default();
                     self.detector = Detector::default();
-                    self.guard = Guard::default();
+
                     self.alert = None;
                 }
             });

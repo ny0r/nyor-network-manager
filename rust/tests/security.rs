@@ -223,3 +223,71 @@ fn adaptive_pacing_requires_opt_in_and_round_trips() {
     settings.save(&path).unwrap();
     assert_eq!(Prefs::load(&path).unwrap(), settings);
 }
+
+#[test]
+fn filtered_probes_never_lock_the_queue() {
+    use nyor::{
+        gaming::{Guard, Stage},
+        Probe::*,
+    };
+    let mut g = Guard::default();
+    for at in 0..500 {
+        g.observe(at, [Reply(0), Timeout, Timeout], 40);
+        assert_eq!(g.stage, Stage::Full);
+        assert_eq!(g.rate(20), 20);
+    }
+    assert!(g.baseline().is_none());
+    for at in 500..510 {
+        g.observe(at, [Reply(12); 3], 40);
+    }
+    assert_eq!(g.baseline(), Some(12));
+}
+#[test]
+fn missing_data_releases_a_previous_automatic_hold() {
+    use nyor::{
+        gaming::{Guard, Stage},
+        Probe::*,
+    };
+    let mut g = Guard::default();
+    for at in 0..10 {
+        g.observe(at, [Reply(11); 3], 40);
+    }
+    for at in 10..24 {
+        g.observe(at, [Reply(1), Timeout, Timeout], 40);
+    }
+    assert_eq!(g.stage, Stage::Paused);
+    g.observe(24, [Reply(1), Timeout, Timeout], 40);
+    assert_eq!(g.stage, Stage::Full);
+    assert_eq!(g.rate(20), 20);
+    assert!(g.baseline().is_none());
+}
+#[test]
+fn backup_uses_its_own_latency_and_can_recover() {
+    use nyor::{
+        gaming::{Guard, Stage},
+        Probe::*,
+    };
+    let mut g = Guard::default();
+    for at in 0..10 {
+        g.observe(at, [Reply(0), Reply(12), Reply(102)], 40);
+    }
+    for at in 10..13 {
+        g.observe(at, [Reply(0), Reply(120), Reply(102)], 40);
+    }
+    assert_eq!(g.stage, Stage::Paused);
+    for at in 13..25 {
+        g.observe(at, [Reply(0), Timeout, Reply(102)], 40);
+    }
+    assert_eq!(g.source(), "Google");
+    assert_eq!(g.baseline(), Some(102));
+    assert_eq!(g.stage, Stage::Full);
+    for at in 25..28 {
+        g.observe(at, [Reply(0), Reply(12), Reply(200)], 40);
+    }
+    assert_eq!(g.stage, Stage::Paused);
+    for at in 28..31 {
+        g.observe(at, [Reply(0), Reply(12), Timeout], 40);
+    }
+    assert_eq!(g.source(), "Cloudflare");
+    assert_eq!(g.baseline(), Some(12));
+}

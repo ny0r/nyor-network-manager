@@ -196,6 +196,7 @@ pub fn network_check() {
     };
     let shared = Arc::new(Mutex::new(config));
     let rx = start(shared.clone(), Instant::now());
+    let mut guard = nyor::gaming::Guard::default();
     let mut detected = false;
     let mut restored = false;
     let mut health: [nyor::Health; 3] = Default::default();
@@ -209,6 +210,7 @@ pub fn network_check() {
         let r = rx
             .recv_timeout(Duration::from_secs(6))
             .expect("monitor deadline");
+        guard.observe(r.at, r.probes, 40);
         let rate = nyor::limit(nyor::Mode::Auto, r.game.is_some(), 20);
         if (4..12).contains(&i) && rate == 20 {
             detected = true;
@@ -234,5 +236,14 @@ pub fn network_check() {
         "Process detection or restoration failed"
     );
     println!("Gaming check passed with NYOR as a process fixture, 20 Mbps to uncapped");
+    if health[1..].iter().all(|h| h.sent == h.lost) {
+        assert_eq!(guard.stage, nyor::gaming::Stage::Full);
+        assert_eq!(guard.rate(20), 20);
+    }
+    println!(
+        "Adaptive pacing check · {} · {} Mbps",
+        guard.status(),
+        guard.rate(20)
+    );
     assert!(health[0].sent > health[0].lost, "No loopback reply");
 }

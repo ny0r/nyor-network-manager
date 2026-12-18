@@ -4,6 +4,7 @@ pub mod gaming;
 pub mod insights;
 pub mod policy;
 pub mod prefs;
+pub mod recovery;
 use std::{collections::VecDeque, time::Duration};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Probe {

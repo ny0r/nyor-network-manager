@@ -134,3 +134,11 @@ Gaming & files and Performance show which public ping target controls pacing. Cl
 If no baseline exists, NYOR keeps the configured gaming cap even with repeated dual timeouts. After 15 consecutive missing readings a target loses its baseline. Without a usable backup, the automatic hold clears and learning starts again. A monitoring gap over ten seconds also restarts learning. This never clears manual Pause or Hold next file. Resetting the Diagnostics timeline or comparison no longer changes pacing.
 
 Only adaptive control switches targets. Cloudflare alerts, session summaries and FPS comparisons retain their previous reference. The existing Windows network check now feeds the same live probe results into the controller and checks that fully filtered public probes cannot suspend the queue.
+
+### Alpha 12 · Monitor recovery
+
+If readings stop for more than 12 seconds, NYOR clears stale live graphs and ends any recorded session at its last valid round. Lifetime probe counts for the current app run remain intact. Old buffered readings are skipped. An overlay following game detection hides until a fresh game sample arrives. A manually enabled overlay shows a waiting message. Auto keeps the last detected game's configured cap until monitoring returns. Normal removes that cap. Neither manual pause nor Hold next file is cleared.
+
+When the monitor channel disconnects, the live app retries after 2, 5 and 15 seconds, then offers **Restart monitor**. Thirty accepted rounds restore the automatic retry budget. A slow but connected worker is never duplicated. If it remains stuck, exit and reopen after any transfers finish.
+
+If a selected network adapter disappears from the system list, NYOR suspends adaptive pacing and leaves the adapter selection unchanged. The **Choose adapter** shortcut opens Settings. After the adapter returns, the first transfer rate is discarded to avoid a misleading spike. Ping probes use the Windows route independently of the traffic adapter. The Windows test suite simulates channel loss, delayed readings and adapter changes.

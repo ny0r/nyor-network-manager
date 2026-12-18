@@ -164,7 +164,8 @@ pub fn start(settings: Arc<Mutex<Config>>, start: Instant) -> Receiver<Round> {
                     sum[1] += n.transmitted() as f64;
                 }
             }
-            let rates = (found && dt > 0.25).then(|| sum.map(|v| v * 8. / dt / 1e6));
+            let rates = (found && dt > 0.25 && dt <= nyor::recovery::MAX_AGE as f64)
+                .then(|| sum.map(|v| v * 8. / dt / 1e6));
             if tx
                 .send(Round {
                     metrics,

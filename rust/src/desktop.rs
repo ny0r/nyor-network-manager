@@ -182,6 +182,10 @@ pub struct App {
     message: String,
     fold: bool,
     dead: bool,
+    offline: bool,
+    watch: nyor::recovery::Watch,
+    missing_adapter: bool,
+    fallback: Option<u32>,
     tray: Option<crate::tray::Tray>,
     overlay: bool,
     hud: Hud,
@@ -290,6 +294,10 @@ impl App {
             message: String::new(),
             fold: pref.folded,
             dead: false,
+            offline,
+            watch: Default::default(),
+            missing_adapter: false,
+            fallback: None,
             journal: Journal::open(path.as_ref().map(|p| p.with_file_name("sessions.json"))),
             path,
             notice,
@@ -320,6 +328,9 @@ impl App {
         self.guard.rate(self.base_rate())
     }
     fn base_rate(&self) -> u32 {
+        if self.mode == Mode::Auto && self.dead {
+            return self.fallback.unwrap_or(0);
+        }
         let cap = if self.mode == Mode::Auto {
             game_cap(
                 &self.cfg.lock().unwrap().profiles,
@@ -336,13 +347,62 @@ impl App {
             .push_front(format!("{:05}s     {s}", self.start.elapsed().as_secs()));
         self.log.truncate(200)
     }
+    fn invalidate(&mut self) {
+        if self.dead {
+            return;
+        }
+        if self.game.is_some() {
+            self.fallback = Some(game_cap(
+                &self.cfg.lock().unwrap().profiles,
+                self.game.as_deref(),
+                self.cap,
+            ));
+        }
+        if self.journal.current.is_some() {
+            self.journal
+                .update(None, self.watch.last, [Probe::Error; 3]);
+        }
+        self.dead = true;
+        self.game = None;
+        if self.hud.auto {
+            self.overlay = false;
+        }
+        self.alert = None;
+        self.guard = Guard::default();
+        self.detector = Detector::default();
+        self.timeline = Timeline::default();
+        self.comparison = Comparison::default();
+        self.pairs = Performance::default();
+        self.metrics = [None; 4];
+        self.traffic.clear();
+        self.history.clear();
+        for target in &mut self.health {
+            target.samples.clear();
+        }
+        self.event("Monitor interrupted · recent readings cleared".into());
+    }
+    fn restart_monitor(&mut self, now: u64, manual: bool) {
+        if !self.offline && self.watch.restart(now, manual) {
+            self.rx = crate::monitor::start(self.cfg.clone(), self.start);
+            self.event("Restarting monitor".into());
+        }
+    }
     fn update_data(&mut self) {
+        self.process_rounds(self.start.elapsed().as_secs());
+    }
+    fn process_rounds(&mut self, now: u64) {
+        if self.watch.stale(now) {
+            self.invalidate();
+        }
+
         loop {
             let r = match self.rx.try_recv() {
                 Ok(r) => r,
                 Err(TryRecvError::Empty) => break,
                 Err(_) => {
-                    self.dead = true;
+                    self.invalidate();
+                    self.watch.disconnect(now);
+                    self.restart_monitor(now, false);
                     break;
                 }
             };
@@ -357,6 +417,36 @@ impl App {
                 continue;
             }
             drop(cfg);
+            if !self.watch.accept(r.at, now) {
+                continue;
+            }
+            if self.dead {
+                self.dead = false;
+                self.fallback = None;
+                self.event("Fresh readings received · monitor restored".into());
+            }
+            let missing = !r.cfg.adapter.is_empty() && !r.adapters.contains(&r.cfg.adapter);
+            let adapter_changed = self.missing_adapter != missing;
+            if adapter_changed {
+                self.missing_adapter = missing;
+                self.traffic.clear();
+                self.pairs = Performance::default();
+                self.comparison = Comparison::default();
+                self.guard = Guard::default();
+                self.event(
+                    if missing {
+                        "Selected adapter unavailable"
+                    } else {
+                        "Traffic monitoring restored"
+                    }
+                    .into(),
+                );
+            }
+            let rates = if missing || adapter_changed {
+                None
+            } else {
+                r.rates
+            };
             self.timeline.add(r.probes);
             if let Some(message) = self.detector.observe(r.at, r.probes[1], self.hud.spike_ms) {
                 self.event(message.clone());
@@ -364,10 +454,10 @@ impl App {
                     self.alert = Some((r.at, message));
                 }
             }
-            self.comparison.observe(r.probes[1], r.rates);
+            self.comparison.observe(r.probes[1], rates);
             if self.remember {
                 self.journal
-                    .sample(r.game.as_deref(), r.at, r.probes, r.rates);
+                    .sample(r.game.as_deref(), r.at, r.probes, rates);
             }
             self.metrics = r.metrics;
             self.history.push_back(r.metrics);
@@ -388,7 +478,7 @@ impl App {
                 ));
             }
             self.pairs.add(r.metrics[3], r.probes[1]);
-            if self.adaptive && self.base_rate() > 0 {
+            if self.adaptive && !self.dead && !self.missing_adapter && self.base_rate() > 0 {
                 let source = self.guard.source();
                 let before = self.guard.stage;
                 self.guard.observe(r.at, r.probes, self.hud.spike_ms);
@@ -399,7 +489,7 @@ impl App {
                     self.event(format!("Adaptive pacing · {}", self.guard.stage.title()));
                 }
             }
-            self.traffic.push_back(r.rates);
+            self.traffic.push_back(rates);
             if self.traffic.len() > 60 {
                 self.traffic.pop_front();
             }
@@ -634,7 +724,9 @@ impl App {
             }
             if self.adaptive {
                 sub(ui,"Two high replies halve the cap. Three severe spikes or three dual timeouts pause downloads. Five stable replies restore each step.");
-                if gaming {
+                if self.dead || self.missing_adapter {
+                    sub(ui, "Waiting for monitoring data");
+                } else if gaming {
                     ui.colored_label(GOLD, self.guard.status());
                 } else {
                     sub(ui, "Waiting for gaming mode");
@@ -1124,7 +1216,29 @@ impl App {
                     });
                 });
                 if self.dead {
-                    ui.colored_label(GOLD, "Monitoring stopped. Values are stale.");
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(GOLD, "Waiting for fresh network readings");
+                        let now = self.start.elapsed().as_secs();
+                        if let Some(left) = self.watch.countdown(now) {
+                            sub(ui, format!("Retry in {left}s"));
+                        } else if self.watch.disconnected && ui.button("Restart monitor").clicked()
+                        {
+                            self.restart_monitor(now, true);
+                        }
+                        if self.mode == Mode::Auto && self.fallback.is_some() {
+                            sub(ui, "Keeping last game limit until readings return");
+                        }
+                    });
+                } else if self.missing_adapter {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(
+                            GOLD,
+                            "Selected adapter unavailable · adaptive pacing suspended",
+                        );
+                        if ui.small_button("Choose adapter").clicked() {
+                            self.page = 4;
+                        }
+                    });
                 }
                 if let Some(text) = self.active_alert().map(str::to_owned) {
                     ui.horizontal_wrapped(|ui| {
@@ -1162,6 +1276,96 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn sample(app: &App, at: u64) -> Round {
+        Round {
+            cfg: app.cfg.lock().unwrap().clone(),
+            at,
+            metrics: [Some(12.), Some(55.), None, Some(60.)],
+            rates: Some([9., 0.5]),
+            game: Some("dnplayer.exe".into()),
+            probes: [Probe::Reply(12); 3],
+            adapters: vec!["LAN".into()],
+        }
+    }
+    #[test]
+    fn stale_samples_close_session_without_extending_playtime() {
+        let mut app = App::new(&Context::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.rx = rx;
+        let dir = tempfile::tempdir().unwrap();
+        app.journal = Journal::open(Some(dir.path().join("sessions.json")));
+        app.remember = true;
+        app.hud.auto = true;
+        for t in 1..=3 {
+            tx.send(sample(&app, t)).unwrap();
+            app.process_rounds(t);
+        }
+        assert!(app.overlay);
+        tx.send(sample(&app, 4)).unwrap();
+        app.process_rounds(100);
+        assert!(app.dead && !app.overlay);
+        assert!(app.health[1].last().is_none() && app.traffic.is_empty());
+        assert_eq!(app.metrics, [None; 4]);
+        assert_eq!(app.journal.saved[0].seconds, 2);
+        assert_eq!(app.journal.saved[0].replies, 3);
+        assert_eq!(app.rate(), 20);
+        assert!(app.hud_text().0.contains("Waiting"));
+        let mut r = sample(&app, 101);
+        r.game = None;
+        tx.send(r).unwrap();
+        app.process_rounds(101);
+        assert!(!app.dead);
+        assert_eq!(app.rate(), 0);
+        assert_eq!(app.health[1].samples.len(), 1);
+        assert_eq!(app.health[1].sent, 4);
+    }
+    #[test]
+    fn missing_adapter_does_not_substitute_other_traffic() {
+        let mut app = App::new(&Context::default());
+        app.cfg.lock().unwrap().adapter = "LAN".into();
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.rx = rx;
+        app.adaptive = true;
+        let mut r = sample(&app, 1);
+        r.adapters = vec!["Other".into()];
+        tx.send(r).unwrap();
+        app.process_rounds(1);
+        assert!(app.missing_adapter);
+        assert_eq!(app.traffic.back(), Some(&None));
+        tx.send(sample(&app, 2)).unwrap();
+        app.process_rounds(2);
+        assert!(!app.missing_adapter);
+        assert_eq!(app.traffic.back(), Some(&None));
+        tx.send(sample(&app, 3)).unwrap();
+        app.process_rounds(3);
+        assert_eq!(app.traffic.back(), Some(&Some([9., 0.5])));
+    }
+    #[test]
+    fn stopped_monitor_preserves_manual_holds() {
+        let mut app = App::new(&Context::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.rx = rx;
+        tx.send(sample(&app, 1)).unwrap();
+        app.process_rounds(1);
+        app.queue.held = true;
+        let (_done, result) = std::sync::mpsc::channel();
+        let ctrl = Arc::new(crate::transfer::Control::default());
+        ctrl.paused.store(true, Relaxed);
+        ctrl.latency_hold.store(true, Relaxed);
+        app.job = Some(Job {
+            ctrl: ctrl.clone(),
+            result,
+        });
+        drop(tx);
+        app.process_rounds(2);
+        assert!(app.dead && app.queue.held && ctrl.paused.load(Relaxed));
+        assert!(!ctrl.latency_hold.load(Relaxed));
+        assert_eq!(app.watch.countdown(2), Some(2));
+        assert_eq!(ctrl.cap.load(Relaxed), 20);
+        app.mode = Mode::Normal;
+        app.process_rounds(3);
+        assert_eq!(ctrl.cap.load(Relaxed), 0);
+    }
     #[test]
     fn adaptive_download_controls() {
         let mut app = App::new(&Context::default());
@@ -1277,7 +1481,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.strong("Gaming performance");
                 sub(ui, self.game.as_deref().unwrap_or("No matching game"));
-                if self.adaptive && self.base_rate() > 0 {
+                if self.adaptive && !self.dead && !self.missing_adapter && self.base_rate() > 0 {
                     ui.colored_label(GOLD, self.guard.status());
                     if self.guard.stage != Stage::Full {
                         sub(ui, format!("Recovery  {} / 5", self.guard.stable));
@@ -1442,7 +1646,7 @@ impl App {
             ));
         }
         if self.dead {
-            line = "Monitoring stopped".into();
+            line = "Waiting for fresh readings".into();
             return (line, String::new(), String::new());
         }
         let traffic = if self.hud.traffic {

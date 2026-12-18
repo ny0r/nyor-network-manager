@@ -41,8 +41,10 @@ jobs:
           foreach ($file in $files.Keys) {
             $path = Join-Path "$pwd/downloads" $file
             if ((Get-FileHash $path).Hash -ne $files[$file]) {throw "Sample integrity mismatch"}
+            Write-Host "Inspecting original $file SHA256 $($files[$file])"
             & "$env:ProgramFiles/Windows Defender/MpCmdRun.exe" -Scan -ScanType 3 -File $path
             if ($LASTEXITCODE -ne 0 -or !(Test-Path $path)) {throw "Scan failed or file quarantined"}
+            if ((Get-FileHash $path).Hash -ne $files[$file]) { throw "Original changed during scan" }
           }
           if (Get-MpThreatDetection | Where-Object { $_.Resources -match 'NYOR' }) {throw "Detection reported"}
   review:
@@ -75,3 +77,62 @@ jobs:
         run: cargo test --locked
       - name: Check Windows desktop entry point without running it
         run: cargo check --locked --all-targets
+  rust-defender:
+    name: Rust EXE and ZIP scan
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: rust
+      - name: Check Microsoft Defender and request current definitions
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!(Get-MpComputerStatus).AntivirusEnabled) { throw 'Defender unavailable' }
+          try { Update-MpSignature -ErrorAction Stop }
+          catch { Write-Warning "Signature refresh unavailable. Using installed definitions. $_" }
+          $status = Get-MpComputerStatus
+          $status | Format-List AntivirusEnabled, AntivirusSignatureVersion, AntivirusSignatureLastUpdated, AMEngineVersion
+          if (!$status.AntivirusEnabled -or !$status.AntivirusSignatureVersion) { throw 'Defender unavailable' }
+      - name: Compile locked Rust release for inspection only
+        working-directory: rust
+        run: cargo build --release --locked --bin nyor
+      - name: Verify and scan temporary copies without launching the app
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = (Resolve-Path 'rust/target/release/nyor.exe').Path
+          $zip = Join-Path $env:RUNNER_TEMP 'nyor-rust-inspection.zip'
+          $hash = (Get-FileHash -LiteralPath $bin -Algorithm SHA256).Hash
+          Write-Host "Rust signature status $((Get-AuthenticodeSignature $bin).Status)"
+          Compress-Archive -LiteralPath $bin -DestinationPath $zip
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            if ($archive.Entries.Count -ne 1 -or $archive.Entries[0].FullName -ne 'nyor.exe') { throw 'Unexpected ZIP manifest' }
+            $stream = $archive.Entries[0].Open()
+            try {
+              if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ne $hash) { throw 'ZIP content mismatch' }
+            } finally { $stream.Dispose() }
+          } finally { $archive.Dispose() }
+          foreach ($path in @($bin, $zip)) {
+            $before = Get-FileHash -LiteralPath $path -Algorithm SHA256
+            Write-Host "Inspecting $([IO.Path]::GetFileName($path)) SHA256 $($before.Hash)"
+            & "$env:ProgramFiles/Windows Defender/MpCmdRun.exe" -Scan -ScanType 3 -File $path
+            if ($LASTEXITCODE -ne 0) { throw "Defender scan failed for $path" }
+            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $before.Hash) { throw 'File changed during scan' }
+          }
+          $hits = Get-MpThreatDetection | Where-Object { $_.Resources -match 'nyor' }
+          if ($hits) { throw 'Defender reported an NYOR detection' }
+          Write-Host 'No NYOR detection reported for the temporary Rust samples.'
+      - name: Remove temporary samples
+        if: always()
+        shell: powershell
+        run: |
+          foreach ($path in @('rust/target/release/nyor.exe', "$env:RUNNER_TEMP/nyor-rust-inspection.zip")) {
+            if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+          }

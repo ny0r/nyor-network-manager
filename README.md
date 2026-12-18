@@ -13,3 +13,7 @@ The dashboard combines a collapsible icon sidebar, gateway and session details, 
 ![NYOR dashboard design with sample data](preview.png)
 
 This preview uses the dashboard renderer with simulated measurements and a representative window frame. Browser rates are illustrative. The review source disables the native browser connection, update installation and sign-in registration. See the [audit and release criteria](SECURITY.md).
+
+## Rust migration · 1.8.0-alpha.1
+
+The [Windows Rust preview](rust/) is a separate implementation. It keeps the security hold and leaves the original C# source intact. No EXE or ZIP is published. See [feature coverage and testing](rust/README.md).

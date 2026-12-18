@@ -59,3 +59,19 @@ jobs:
         run: |
           if grep -E 'Process.Start|WebRequest|File.Replace' src/Updates.cs; then exit 1; fi
           node src/browser-test.js
+  rust:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: rust
+      - name: Check Rust formatting
+        run: cargo fmt --check
+      - name: Test core, offline dashboard and transfer safeguards
+        run: cargo test --locked
+      - name: Check Windows desktop entry point without running it
+        run: cargo check --locked --bin nyor

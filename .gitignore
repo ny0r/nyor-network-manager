@@ -4,3 +4,4 @@
 .vs/
 bin/
 obj/
+/rust/target/

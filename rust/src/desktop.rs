@@ -1,0 +1,688 @@
+use crate::{
+    monitor::{self, Config, Round},
+    transfer::Job,
+};
+use eframe::egui::*;
+use nyor::{limit, Health, Mode, Probe};
+use std::{
+    collections::VecDeque,
+    net::Ipv4Addr,
+    sync::{
+        atomic::Ordering::Relaxed,
+        mpsc::{Receiver, TryRecvError},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
+const BG: Color32 = Color32::from_rgb(8, 8, 17);
+const PANEL: Color32 = Color32::from_rgb(16, 16, 29);
+const BORDER: Color32 = Color32::from_rgb(42, 42, 61);
+const IRIS: Color32 = Color32::from_rgb(193, 179, 255);
+const MINT: Color32 = Color32::from_rgb(64, 220, 193);
+const GOLD: Color32 = Color32::from_rgb(255, 192, 101);
+const MUTED: Color32 = Color32::from_rgb(167, 169, 192);
+const NAMES: [&str; 3] = ["Router", "Cloudflare", "Google"];
+const PAGES: [&str; 5] = [
+    "Dashboard",
+    "Network health",
+    "Gaming & files",
+    "History",
+    "Settings",
+];
+fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    Frame::new()
+        .fill(PANEL)
+        .stroke(Stroke::new(1., BORDER))
+        .corner_radius(10)
+        .inner_margin(16)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            body(ui);
+        });
+}
+fn sub(ui: &mut Ui, t: impl Into<String>) {
+    ui.label(RichText::new(t).color(MUTED).size(13.));
+}
+fn big(ui: &mut Ui, t: impl Into<String>, c: Color32) {
+    ui.label(RichText::new(t).size(23.).strong().color(c));
+}
+fn ms(p: Option<Probe>) -> String {
+    match p {
+        Some(Probe::Reply(v)) => format!("{v} ms"),
+        Some(Probe::Timeout) => "Missed".into(),
+        Some(Probe::Error) => "Error".into(),
+        _ => "—".into(),
+    }
+}
+fn pct(v: Option<f64>) -> String {
+    v.map_or_else(|| "—".into(), |n| format!("{n:.1}%"))
+}
+fn chart(ui: &mut Ui, title: &str, v: &[Option<f64>], unit: &str, c: Color32, bars: bool) {
+    card(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.strong(title);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.colored_label(
+                    c,
+                    v.last()
+                        .copied()
+                        .flatten()
+                        .map_or("—".into(), |x| format!("{x:.1} {unit}")),
+                );
+            });
+        });
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 105.), Sense::hover());
+        let p = ui.painter_at(r);
+        for k in 0..4 {
+            p.hline(
+                r.x_range(),
+                r.top() + 4. + k as f32 * 32.,
+                Stroke::new(1., BORDER),
+            );
+        }
+        let peak = v.iter().flatten().copied().fold(1., f64::max);
+        let step = (r.width() - 6.) / 59.;
+        let base = r.bottom() - 5.;
+        let mut last: Option<Pos2> = None;
+        for (i, n) in v.iter().rev().take(60).enumerate() {
+            let x = r.right() - 3. - i as f32 * step;
+            if let Some(y) = n {
+                let pt = pos2(x, base - 91. * (y / peak) as f32);
+                if bars {
+                    p.rect_filled(
+                        Rect::from_min_max(
+                            pos2(x - step * 0.32, pt.y),
+                            pos2(x + step * 0.32, base),
+                        ),
+                        2.,
+                        c,
+                    );
+                } else if let Some(b) = last {
+                    p.add(Shape::convex_polygon(
+                        vec![pt, b, pos2(b.x, base), pos2(x, base)],
+                        c.gamma_multiply(0.1),
+                        Stroke::NONE,
+                    ));
+                    p.line_segment([pt, b], Stroke::new(1.7, c));
+                } else {
+                    p.circle_filled(pt, 2., c);
+                }
+                last = Some(pt)
+            } else {
+                last = None;
+                p.circle_filled(pos2(x, base), 2., GOLD);
+            }
+        }
+        sub(
+            ui,
+            format!("Recent samples    /    {} of 60", v.len().min(60)),
+        );
+    })
+}
+fn gauge(ui: &mut Ui, s: Option<u32>, c: Color32) {
+    let (r, _) = ui.allocate_exact_size(vec2(46., 46.), Sense::hover());
+    let p = ui.painter();
+    p.circle_stroke(r.center(), 20., Stroke::new(3., BORDER));
+    if let Some(n) = s {
+        if n > 0 {
+            p.add(Shape::line(
+                (0..=n)
+                    .map(|i| {
+                        r.center()
+                            + Vec2::angled((i as f32 / 100. - 0.25) * std::f32::consts::TAU) * 20.
+                    })
+                    .collect(),
+                Stroke::new(3., c),
+            ));
+        }
+    }
+    p.text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        s.map_or("—".into(), |v| v.to_string()),
+        FontId::proportional(14.),
+        Color32::WHITE,
+    );
+}
+pub struct App {
+    cfg: Arc<Mutex<Config>>,
+    rx: Receiver<Round>,
+    start: Instant,
+    health: [Health; 3],
+    traffic: VecDeque<Option<[f64; 2]>>,
+    page: usize,
+    target: usize,
+    mode: Mode,
+    cap: u32,
+    game: Option<String>,
+    adapters: Vec<String>,
+    router: String,
+    log: VecDeque<String>,
+    job: Option<Job>,
+    url: String,
+    message: String,
+    fold: bool,
+    dead: bool,
+}
+impl App {
+    pub fn new(ctx: &Context) -> Self {
+        let mut v = Visuals::dark();
+        v.panel_fill = BG;
+        v.selection.bg_fill = Color32::from_rgb(71, 61, 114);
+        v.widgets.inactive.bg_fill = BORDER;
+        v.override_text_color = Some(Color32::from_gray(238));
+        ctx.set_visuals(v);
+        ctx.style_mut(|s| {
+            s.spacing.item_spacing = vec2(12., 10.);
+            s.spacing.button_padding = vec2(14., 8.);
+            s.text_styles
+                .insert(TextStyle::Body, FontId::proportional(15.));
+        });
+        let router = Ipv4Addr::new(192, 168, 110, 1);
+        let cfg = Arc::new(Mutex::new(Config {
+            router,
+            games: "dnplayer, LDPlayer, Ld9BoxHeadless, LdVBoxHeadless".into(),
+            timeout: 850,
+            adapter: String::new(),
+        }));
+        let start = Instant::now();
+        Self {
+            #[cfg(not(test))]
+            rx: monitor::start(cfg.clone(), start),
+            #[cfg(test)]
+            rx: std::sync::mpsc::channel().1,
+            cfg,
+            start,
+            health: Default::default(),
+            traffic: Default::default(),
+            page: 0,
+            target: 1,
+            mode: Mode::Auto,
+            cap: 20,
+            game: None,
+            adapters: vec![],
+            router: router.to_string(),
+            log: Default::default(),
+            job: None,
+            url: String::new(),
+            message: String::new(),
+            fold: false,
+            dead: false,
+        }
+    }
+    fn rate(&self) -> u32 {
+        limit(self.mode, self.game.is_some(), self.cap)
+    }
+    fn event(&mut self, s: String) {
+        self.log
+            .push_front(format!("{:05}s     {s}", self.start.elapsed().as_secs()));
+        self.log.truncate(200)
+    }
+    fn update_data(&mut self) {
+        loop {
+            let r = match self.rx.try_recv() {
+                Ok(r) => r,
+                Err(TryRecvError::Empty) => break,
+                Err(_) => {
+                    self.dead = true;
+                    break;
+                }
+            };
+            let cfg = self.cfg.lock().unwrap().clone();
+            if r.cfg.router != cfg.router
+                || r.cfg.adapter != cfg.adapter
+                || r.cfg.games != cfg.games
+            {
+                continue;
+            }
+            self.adapters = r.adapters;
+            if self.game != r.game {
+                self.game = r.game;
+                self.event(format!(
+                    "Game   /   {}",
+                    self.game.as_deref().unwrap_or("Ended")
+                ));
+            }
+            self.traffic.push_back(r.rates);
+            if self.traffic.len() > 60 {
+                self.traffic.pop_front();
+            }
+            for (i, p) in r.probes.into_iter().enumerate() {
+                self.health[i].add(r.at, p);
+                if !matches!(p, Probe::Reply(_)) {
+                    self.event(format!("{}   /   {}", NAMES[i], ms(Some(p))))
+                }
+            }
+        }
+        if let Some(j) = &self.job {
+            j.ctrl.cap.store(self.rate(), Relaxed);
+            let result = match j.result.try_recv() {
+                Ok(msg) => Some(msg),
+                Err(TryRecvError::Disconnected) => Some("Worker stopped".into()),
+                _ => None,
+            };
+            if let Some(msg) = result {
+                self.job = None;
+                self.event(msg.clone());
+                self.message = msg;
+            }
+        }
+    }
+    fn dashboard(&mut self, ui: &mut Ui) {
+        let cfg = self.cfg.lock().unwrap().clone();
+        let h = &self.health[self.target];
+        let s = h.stats(60);
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                vec2(ui.available_width() * 0.31, 210.),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    card(ui, |ui| {
+                        ui.strong("Local gateway");
+                        ui.separator();
+                        big(ui, cfg.router.to_string(), Color32::WHITE);
+                        sub(ui, "Router IPv4");
+                        ui.add_space(13.);
+                        let t = self.start.elapsed().as_secs();
+                        sub(
+                            ui,
+                            format!(
+                                "Session    {:02}:{:02}:{:02}",
+                                t / 3600,
+                                t / 60 % 60,
+                                t % 60
+                            ),
+                        );
+                        if ui.link("Network settings").clicked() {
+                            self.page = 4
+                        }
+                    })
+                },
+            );
+            ui.vertical(|ui| {
+                card(ui, |ui| {
+                    ui.columns(4, |cols| {
+                        for (i, (k, v)) in [
+                            (NAMES[self.target], ms(h.last())),
+                            (
+                                "Jitter",
+                                s.jitter().map_or("—".into(), |x| format!("{x:.1} ms")),
+                            ),
+                            ("Loss · 60", pct(s.loss())),
+                            ("Misses", h.lost.to_string()),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            sub(&mut cols[i], k);
+                            cols[i].strong(v);
+                        }
+                    });
+                });
+                card(ui, |ui| {
+                    ui.strong("Connection quality");
+                    ui.columns(3, |cols| {
+                        for (i, col) in cols.iter_mut().enumerate() {
+                            col.horizontal(|ui| {
+                                gauge(ui, self.health[i].stats(60).score(), [IRIS, MINT, GOLD][i]);
+                                if ui.selectable_label(self.target == i, NAMES[i]).clicked() {
+                                    self.target = i
+                                }
+                            });
+                        }
+                    });
+                });
+            });
+        });
+        let ping: Vec<_> = h
+            .samples
+            .iter()
+            .rev()
+            .take(60)
+            .rev()
+            .map(|x| match x.1 {
+                Probe::Reply(n) => Some(n as f64),
+                _ => None,
+            })
+            .collect();
+        let data = |i: usize| {
+            self.traffic
+                .iter()
+                .map(|r| r.map(|a| a[i]))
+                .collect::<Vec<_>>()
+        };
+        ui.columns(2, |cols| {
+            chart(&mut cols[0], "Latency", &ping, "ms", IRIS, false);
+            chart(&mut cols[1], "Download", &data(0), "Mbps", MINT, false);
+        });
+        ui.columns(2, |cols| {
+            card(&mut cols[0], |ui| {
+                ui.strong("Managed download");
+                ui.separator();
+                if let Some(j) = &self.job {
+                    progress(ui, j);
+                } else {
+                    sub(ui, "No active NYOR download");
+                }
+                sub(ui, self.game.as_deref().unwrap_or("No matching game"));
+                if ui.button("Gaming & files").clicked() {
+                    self.page = 2
+                }
+            });
+            chart(&mut cols[1], "Upload", &data(1), "Mbps", MINT, true);
+        });
+        sub(
+            ui,
+            if cfg.adapter.is_empty() {
+                "Traffic totals include all adapters, including virtual interfaces."
+            } else {
+                &cfg.adapter
+            },
+        );
+    }
+    fn health(&mut self, ui: &mut Ui) {
+        for (i, h) in self.health.iter().enumerate() {
+            let a = h.stats(60);
+            let b = h.stats(300);
+            card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.selectable_label(i == self.target, NAMES[i]).clicked() {
+                        self.target = i;
+                        self.page = 0
+                    }
+                    big(ui, ms(h.last()), IRIS);
+                    if a.count < 10 {
+                        ui.colored_label(MUTED, "Collecting samples");
+                    } else if a.misses >= 3 {
+                        ui.colored_label(GOLD, "Repeated misses");
+                    }
+                });
+                sub(ui,format!("Last 60    {}     •     5 min    {}     •     Session    {} missed / {} sent     •     {} local errors",pct(a.loss()),pct(b.loss()),h.lost,h.sent,h.errors));
+            });
+        }
+        sub(ui,"Targets use ICMP. A missed reply alone cannot confirm game traffic loss. Scores need ten valid probes.");
+    }
+    fn files(&mut self, ui: &mut Ui) {
+        card(ui, |ui| {
+            ui.strong("Gaming mode");
+            ui.horizontal(|ui| {
+                for m in [Mode::Auto, Mode::Gaming, Mode::Normal] {
+                    ui.selectable_value(&mut self.mode, m, format!("{m:?}"));
+                }
+            });
+            sub(
+                ui,
+                self.game.as_deref().unwrap_or("No matching game running"),
+            );
+            let mut cfg = self.cfg.lock().unwrap();
+            sub(ui, "Game processes · comma separated");
+            ui.add(
+                TextEdit::singleline(&mut cfg.games)
+                    .desired_width(f32::INFINITY)
+                    .char_limit(512),
+            );
+            ui.add(
+                Slider::new(&mut self.cap, 1..=100)
+                    .suffix(" Mbps")
+                    .text("Gaming limit"),
+            );
+            sub(ui,"Auto applies the limit while a listed process runs. Normal removes it. Only NYOR transfers are affected.");
+        });
+        card(ui, |ui| {
+            ui.strong("Managed download");
+            sub(
+                ui,
+                "Direct HTTPS links only · PDF, JPG, JPEG, PNG, WebP, MP3, MP4, TXT or CSV",
+            );
+            sub(
+                ui,
+                "Files are saved with a unique name in Downloads on NTFS. No automatic opening.",
+            );
+            if let Some(j) = &self.job {
+                progress(ui, j);
+                ui.horizontal(|ui| {
+                    let c = &j.ctrl;
+                    if ui
+                        .button(if c.paused.load(Relaxed) {
+                            "Resume"
+                        } else {
+                            "Pause"
+                        })
+                        .clicked()
+                    {
+                        c.paused.fetch_xor(true, Relaxed);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        c.stop.store(true, Relaxed);
+                    }
+                    if c.stop.load(Relaxed) {
+                        ui.label("Waiting for the current read to finish…");
+                    }
+                });
+            } else {
+                ui.add(
+                    TextEdit::singleline(&mut self.url)
+                        .hint_text("https://")
+                        .desired_width(f32::INFINITY),
+                );
+                if ui
+                    .add_enabled(
+                        !self.url.trim().is_empty(),
+                        Button::new("Save to Downloads"),
+                    )
+                    .clicked()
+                {
+                    self.message.clear();
+                    self.job = Some(Job::start(std::mem::take(&mut self.url), self.rate()));
+                }
+                ui.label(&self.message);
+            }
+        });
+    }
+    fn settings(&mut self, ui: &mut Ui) {
+        card(ui, |ui| {
+            let mut cfg = self.cfg.lock().unwrap();
+            ui.strong("Monitoring · this session");
+            sub(ui, "Router address · private IPv4");
+            ui.horizontal(|ui| {
+                ui.text_edit_singleline(&mut self.router);
+                let ip = self
+                    .router
+                    .parse::<Ipv4Addr>()
+                    .ok()
+                    .filter(|ip| ip.is_private());
+                if ui.add_enabled(ip.is_some(), Button::new("Apply")).clicked() {
+                    cfg.router = ip.unwrap();
+                    self.health[0] = Health::default();
+                }
+            });
+            ui.add(
+                Slider::new(&mut cfg.timeout, 250..=5000)
+                    .suffix(" ms")
+                    .text("Ping timeout"),
+            );
+            let old = cfg.adapter.clone();
+            ComboBox::from_label("Network adapter")
+                .selected_text(if old.is_empty() {
+                    "All interfaces"
+                } else {
+                    &old
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut cfg.adapter, String::new(), "All interfaces");
+                    for n in &self.adapters {
+                        ui.selectable_value(&mut cfg.adapter, n.clone(), n);
+                    }
+                });
+            if old != cfg.adapter {
+                self.traffic.clear();
+            }
+        });
+        card(ui, |ui| {
+            ui.strong("Security review");
+            sub(ui,"Source preview only. No updater, browser host, autorun registration or remote control.");
+        });
+    }
+}
+fn progress(ui: &mut Ui, j: &Job) {
+    let b = j.ctrl.bytes.load(Relaxed);
+    let size = j.ctrl.size.load(Relaxed);
+    sub(ui, format!("{:.2} MB received", b as f64 / 1e6));
+    if size > 0 {
+        ui.add(ProgressBar::new(b as f32 / size as f32).show_percentage());
+    }
+}
+impl eframe::App for App {
+    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        self.update_data();
+        ctx.request_repaint_after(Duration::from_millis(if self.job.is_some() {
+            200
+        } else {
+            500
+        }));
+        self.paint(ctx);
+    }
+}
+impl App {
+    fn paint(&mut self, ctx: &Context) {
+        SidePanel::left("rail")
+            .resizable(false)
+            .exact_width(if self.fold { 76. } else { 184. })
+            .frame(Frame::new().fill(PANEL).inner_margin(12))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if !self.fold {
+                        big(ui, "NYOR", IRIS);
+                    }
+                    if ui.button(if self.fold { "»" } else { "«" }).clicked() {
+                        self.fold = !self.fold
+                    }
+                });
+                ui.add_space(18.);
+                ui.separator();
+                ui.add_space(10.);
+                for (i, title) in PAGES.iter().enumerate() {
+                    let active = self.page == i;
+                    let icon = ["▤", "♥", "▶", "↺", "⚙"][i];
+                    let b = Button::new(
+                        RichText::new(if self.fold {
+                            icon.into()
+                        } else {
+                            format!("{icon}   {title}")
+                        })
+                        .color(if active {
+                            Color32::WHITE
+                        } else {
+                            MUTED
+                        }),
+                    )
+                    .fill(if active {
+                        Color32::from_rgb(67, 59, 107)
+                    } else {
+                        PANEL
+                    })
+                    .corner_radius(7);
+                    if ui
+                        .add_sized([ui.available_width(), 37.], b)
+                        .on_hover_text(*title)
+                        .clicked()
+                    {
+                        self.page = i
+                    }
+                }
+                ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                    sub(
+                        ui,
+                        if self.fold {
+                            "Rust"
+                        } else {
+                            "Rust   /   1.8.0 alpha 1"
+                        },
+                    )
+                });
+            });
+        CentralPanel::default()
+            .frame(Frame::new().fill(BG).inner_margin(20))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    big(ui, PAGES[self.page], Color32::WHITE);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let n = self.rate();
+                        ui.colored_label(
+                            IRIS,
+                            if n > 0 {
+                                format!("GAMING    /    {n} Mbps")
+                            } else {
+                                "NORMAL    /    No limit".into()
+                            },
+                        );
+                    });
+                });
+                if self.dead {
+                    ui.colored_label(GOLD, "Monitoring stopped. Values are stale.");
+                }
+                ui.add_space(8.);
+                let content = ScrollArea::vertical().show(ui, |ui| match self.page {
+                    0 => self.dashboard(ui),
+                    1 => self.health(ui),
+                    2 => self.files(ui),
+                    3 => {
+                        card(ui, |ui| {
+                            ui.strong("Session events");
+                            sub(ui, "Most recent 200 events · elapsed seconds");
+                            if ui.button("Clear history").clicked() {
+                                self.log.clear();
+                            }
+                            if self.log.is_empty() {
+                                sub(ui, "No events yet")
+                            }
+                            for line in &self.log {
+                                ui.label(line);
+                            }
+                        });
+                    }
+                    _ => self.settings(ui),
+                });
+                #[cfg(test)]
+                assert!(
+                    content.content_size.x <= ui.available_width() + 2.,
+                    "Page {} needs {} of {} px",
+                    self.page,
+                    content.content_size.x,
+                    ui.available_width()
+                );
+                let _ = content;
+            });
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn dashboard_layouts() {
+        for size in [vec2(860., 600.), vec2(1150., 760.)] {
+            let ctx = Context::default();
+            let mut app = App::new(&ctx);
+            for t in 0..60 {
+                for h in &mut app.health {
+                    h.add(t, Probe::Reply(12));
+                }
+                app.traffic.push_back(Some([13., 4.]));
+            }
+            for fold in [true, false] {
+                app.fold = fold;
+                for i in 0..PAGES.len() {
+                    app.page = i;
+                    let result = ctx.run(
+                        RawInput {
+                            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                            ..Default::default()
+                        },
+                        |ctx| app.paint(ctx),
+                    );
+                    assert!(!result.shapes.is_empty());
+                }
+            }
+        }
+    }
+}

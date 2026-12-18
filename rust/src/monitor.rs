@@ -57,9 +57,12 @@ pub struct Config {
     pub games: String,
     pub timeout: u32,
     pub adapter: String,
+    pub profiles: Vec<nyor::prefs::Profile>,
+    pub csv: Option<std::path::PathBuf>,
 }
 pub struct Round {
     pub at: u64,
+    pub metrics: [Option<f64>; 4],
     pub cfg: Config,
     pub probes: [Probe; 3],
     pub rates: Option<[f64; 2]>,
@@ -72,6 +75,9 @@ pub fn start(settings: Arc<Mutex<Config>>, start: Instant) -> Receiver<Round> {
         let mut system = System::new();
         let mut nets = Networks::new_with_refreshed_list();
         let mut prev = Instant::now();
+        let mut gpu = crate::gpu::Gpu::open();
+        system.refresh_cpu_usage();
+        let mut first = true;
         loop {
             let tick = Instant::now();
             let cfg = settings.lock().unwrap().clone();
@@ -89,10 +95,27 @@ pub fn start(settings: Arc<Mutex<Config>>, start: Instant) -> Receiver<Round> {
                 true,
                 ProcessRefreshKind::nothing(),
             );
-            let game = system.processes().values().find_map(|p| {
-                let n = p.name().to_string_lossy();
-                matches_game(&cfg.games, &n).then(|| n.into_owned())
-            });
+            let running = system
+                .processes()
+                .values()
+                .map(|p| p.name().to_string_lossy().into_owned())
+                .collect::<Vec<_>>();
+            let game = cfg
+                .profiles
+                .iter()
+                .find_map(|p| running.iter().find(|n| matches_game(&p.process, n)))
+                .or_else(|| running.iter().find(|n| matches_game(&cfg.games, n)))
+                .cloned();
+            system.refresh_cpu_usage();
+            system.refresh_memory();
+            let metrics = [
+                (!first).then(|| system.global_cpu_usage() as f64),
+                (system.total_memory() > 0)
+                    .then(|| 100. * system.used_memory() as f64 / system.total_memory() as f64),
+                gpu.as_mut().and_then(|g| g.sample()),
+                cfg.csv.as_deref().and_then(nyor::frames::read),
+            ];
+            first = false;
             nets.refresh(true);
             let dt = prev.elapsed().as_secs_f64();
             prev = Instant::now();
@@ -110,6 +133,7 @@ pub fn start(settings: Arc<Mutex<Config>>, start: Instant) -> Receiver<Round> {
             let rates = (found && dt > 0.25).then(|| sum.map(|v| v * 8. / dt / 1e6));
             if tx
                 .send(Round {
+                    metrics,
                     cfg,
                     at: start.elapsed().as_secs(),
                     probes,

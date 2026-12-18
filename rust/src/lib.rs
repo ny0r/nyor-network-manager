@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+pub mod frames;
+pub mod prefs;
 use std::{collections::VecDeque, time::Duration};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Probe {
@@ -91,19 +93,28 @@ impl Stats {
         )
     }
 }
-#[derive(PartialEq, Debug, Clone, Copy)]
+#[derive(PartialEq, Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub enum Mode {
     Auto,
     Gaming,
     Normal,
 }
 pub fn matches_game(list: &str, exe: &str) -> bool {
-    fn clean(s: &str) -> String {
-        let lower = s.trim().to_ascii_lowercase();
-        lower.strip_suffix(".exe").unwrap_or(&lower).to_owned()
+    fn clean(s: &str) -> &str {
+        let s = s.trim();
+        if s.get(s.len().saturating_sub(4)..)
+            .is_some_and(|v| v.eq_ignore_ascii_case(".exe"))
+        {
+            &s[..s.len() - 4]
+        } else {
+            s
+        }
     }
     let target = clean(exe);
-    !target.is_empty() && list.split([',', ';']).any(|x| clean(x) == target)
+    !target.is_empty()
+        && list
+            .split([',', ';'])
+            .any(|x| clean(x).eq_ignore_ascii_case(target))
 }
 pub fn limit(mode: Mode, found: bool, cap: u32) -> u32 {
     if mode == Mode::Gaming || mode == Mode::Auto && found {

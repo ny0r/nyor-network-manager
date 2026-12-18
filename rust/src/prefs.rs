@@ -1,0 +1,147 @@
+use crate::{matches_game, Mode};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    io::{self, Read, Write},
+    net::Ipv4Addr,
+    path::Path,
+};
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Profile {
+    pub process: String,
+    pub mbps: u32,
+}
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Prefs {
+    pub router: Ipv4Addr,
+    pub timeout: u32,
+    pub games: String,
+    pub adapter: String,
+    pub cap: u32,
+    pub mode: Mode,
+    pub profiles: Vec<Profile>,
+    pub folded: bool,
+    pub target: usize,
+}
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            router: Ipv4Addr::new(192, 168, 110, 1),
+            timeout: 850,
+            games: "dnplayer, LDPlayer, Ld9BoxHeadless, LdVBoxHeadless".into(),
+            adapter: String::new(),
+            cap: 20,
+            mode: Mode::Auto,
+            profiles: vec![],
+            folded: false,
+            target: 1,
+        }
+    }
+}
+pub fn game_cap(profiles: &[Profile], game: Option<&str>, default: u32) -> u32 {
+    profiles
+        .iter()
+        .find(|p| game.is_some_and(|g| matches_game(&p.process, g)))
+        .map_or(default, |p| p.mbps)
+}
+pub fn valid_name(n: &str) -> bool {
+    !n.trim().is_empty()
+        && n.len() <= 128
+        && !n.contains([',', ';', '/', '\\', ':'])
+        && !n.chars().any(char::is_control)
+        && matches_game(n, n)
+}
+impl Prefs {
+    fn validate(&self) -> io::Result<()> {
+        let ok = self.router.is_private()
+            && (250..=5000).contains(&self.timeout)
+            && self.games.chars().count() <= 512
+            && self.adapter.len() <= 1024
+            && self.target < 3
+            && (1..=100).contains(&self.cap)
+            && self.profiles.len() <= 32
+            && self.profiles.iter().enumerate().all(|(i, p)| {
+                valid_name(&p.process)
+                    && (1..=100).contains(&p.mbps)
+                    && !self.profiles[..i]
+                        .iter()
+                        .any(|q| matches_game(&q.process, &p.process))
+            });
+        if ok {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Settings out of range",
+            ))
+        }
+    }
+    pub fn load(path: &Path) -> io::Result<Self> {
+        let mut data = Vec::new();
+        fs::File::open(path)?.take(65537).read_to_end(&mut data)?;
+        if data.len() > 65536 {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let p: Self = serde_json::from_slice(&data)?;
+        p.validate()?;
+        Ok(p)
+    }
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        self.validate()?;
+        let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        fs::create_dir_all(dir)?;
+        let mut f = tempfile::NamedTempFile::new_in(dir)?;
+        f.write_all(&serde_json::to_vec_pretty(self)?)?;
+        f.as_file().sync_all()?;
+        if path.exists() {
+            let backup = path.with_extension("previous.json");
+            let mut old = tempfile::NamedTempFile::new_in(dir)?;
+            io::copy(&mut fs::File::open(path)?.take(65536), &mut old)?;
+            old.as_file().sync_all()?;
+            old.persist(backup)?;
+        }
+        f.persist(path)?;
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn recovery() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("s.json");
+        let mut s = Prefs::default();
+        s.save(&path).unwrap();
+        s.cap = 45;
+        s.save(&path).unwrap();
+        assert_eq!(Prefs::load(&path).unwrap(), s);
+        assert_eq!(
+            Prefs::load(&path.with_extension("previous.json"))
+                .unwrap()
+                .cap,
+            20
+        );
+        s.target = 99;
+        assert!(s.save(&path).is_err());
+        assert_eq!(Prefs::load(&path).unwrap().cap, 45);
+        fs::write(&path, "{").unwrap();
+        assert!(Prefs::load(&path).is_err());
+    }
+    #[test]
+    fn profiles() {
+        let mut s = Prefs::default();
+        s.profiles.push(Profile {
+            process: "dnplayer".into(),
+            mbps: 8,
+        });
+        assert_eq!(game_cap(&s.profiles, Some("DNPLAYER.EXE"), 20), 8);
+        assert_eq!(game_cap(&s.profiles, Some("dnplayer-helper"), 20), 20);
+        s.profiles.push(Profile {
+            process: "DNPLAYER.exe".into(),
+            mbps: 30,
+        });
+        assert!(s.validate().is_err());
+        assert!(!valid_name("a,b"));
+    }
+}

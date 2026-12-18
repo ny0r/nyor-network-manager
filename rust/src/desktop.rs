@@ -3,7 +3,11 @@ use crate::{
     transfer::Job,
 };
 use eframe::egui::*;
-use nyor::{limit, Health, Mode, Probe};
+use nyor::{
+    limit,
+    prefs::{game_cap, valid_name, Prefs, Profile},
+    Health, Mode, Probe,
+};
 use std::{
     collections::VecDeque,
     net::Ipv4Addr,
@@ -22,12 +26,13 @@ const MINT: Color32 = Color32::from_rgb(64, 220, 193);
 const GOLD: Color32 = Color32::from_rgb(255, 192, 101);
 const MUTED: Color32 = Color32::from_rgb(167, 169, 192);
 const NAMES: [&str; 3] = ["Router", "Cloudflare", "Google"];
-const PAGES: [&str; 5] = [
+const PAGES: [&str; 6] = [
     "Dashboard",
     "Network health",
     "Gaming & files",
     "History",
     "Settings",
+    "Performance",
 ];
 fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     Frame::new()
@@ -163,6 +168,14 @@ pub struct App {
     message: String,
     fold: bool,
     dead: bool,
+    tray: Option<crate::tray::Tray>,
+    overlay: bool,
+    metrics: [Option<f64>; 4],
+    history: VecDeque<[Option<f64>; 4]>,
+    profile: String,
+    profile_rate: u32,
+    notice: String,
+    path: Option<std::path::PathBuf>,
 }
 impl App {
     pub fn new(ctx: &Context) -> Self {
@@ -178,12 +191,33 @@ impl App {
             s.text_styles
                 .insert(TextStyle::Body, FontId::proportional(15.));
         });
-        let router = Ipv4Addr::new(192, 168, 110, 1);
+        let path = if cfg!(test) {
+            None
+        } else {
+            dirs::data_local_dir().map(|p| p.join("NYOR-Rust").join("settings.json"))
+        };
+        let mut notice = String::new();
+        let pref = if let Some(p) = path.as_ref().filter(|p| p.exists()) {
+            Prefs::load(p).unwrap_or_else(|_| {
+                if let Ok(old) = Prefs::load(&p.with_extension("previous.json")) {
+                    notice = "Recovered previous settings. Review before saving.".into();
+                    old
+                } else {
+                    notice = "Could not read settings. Using defaults.".into();
+                    Prefs::default()
+                }
+            })
+        } else {
+            Prefs::default()
+        };
+        let router = pref.router;
         let cfg = Arc::new(Mutex::new(Config {
             router,
-            games: "dnplayer, LDPlayer, Ld9BoxHeadless, LdVBoxHeadless".into(),
-            timeout: 850,
-            adapter: String::new(),
+            games: pref.games,
+            adapter: pref.adapter,
+            timeout: pref.timeout,
+            profiles: pref.profiles,
+            csv: None,
         }));
         let start = Instant::now();
         Self {
@@ -199,9 +233,9 @@ impl App {
             health: Default::default(),
             traffic: Default::default(),
             page: 0,
-            target: 1,
-            mode: Mode::Auto,
-            cap: 20,
+            target: pref.target,
+            mode: pref.mode,
+            cap: pref.cap,
             game: None,
             adapters: vec![],
             router: router.to_string(),
@@ -209,12 +243,33 @@ impl App {
             job: None,
             url: String::new(),
             message: String::new(),
-            fold: false,
+            fold: pref.folded,
             dead: false,
+            path,
+            notice,
+            metrics: [None; 4],
+            history: VecDeque::new(),
+            overlay: false,
+            profile: String::new(),
+            profile_rate: 20,
+            tray: if cfg!(test) {
+                None
+            } else {
+                crate::tray::Tray::new(ctx)
+            },
         }
     }
     fn rate(&self) -> u32 {
-        limit(self.mode, self.game.is_some(), self.cap)
+        let cap = if self.mode == Mode::Auto {
+            game_cap(
+                &self.cfg.lock().unwrap().profiles,
+                self.game.as_deref(),
+                self.cap,
+            )
+        } else {
+            self.cap
+        };
+        limit(self.mode, self.game.is_some(), cap)
     }
     fn event(&mut self, s: String) {
         self.log
@@ -235,8 +290,15 @@ impl App {
             if r.cfg.router != cfg.router
                 || r.cfg.adapter != cfg.adapter
                 || r.cfg.games != cfg.games
+                || r.cfg.profiles != cfg.profiles
+                || r.cfg.csv != cfg.csv
             {
                 continue;
+            }
+            self.metrics = r.metrics;
+            self.history.push_back(r.metrics);
+            if self.history.len() > 60 {
+                self.history.pop_front();
             }
             self.adapters = r.adapters;
             if self.game != r.game {
@@ -408,6 +470,7 @@ impl App {
         sub(ui,"Targets use ICMP. A missed reply alone cannot confirm game traffic loss. Scores need ten valid probes.");
     }
     fn files(&mut self, ui: &mut Ui) {
+        self.save_button(ui);
         card(ui, |ui| {
             ui.strong("Gaming mode");
             ui.horizontal(|ui| {
@@ -483,11 +546,67 @@ impl App {
                 ui.label(&self.message);
             }
         });
+        card(ui, |ui| {
+            ui.strong("Auto profiles");
+            sub(
+                ui,
+                "First running match wins. Profiles also enable game detection.",
+            );
+            let mut cfg = self.cfg.lock().unwrap();
+            ui.horizontal(|ui| {
+                ui.add(
+                    TextEdit::singleline(&mut self.profile)
+                        .desired_width(165.)
+                        .char_limit(128)
+                        .hint_text("dnplayer.exe"),
+                );
+                ui.add(
+                    DragValue::new(&mut self.profile_rate)
+                        .range(1..=100)
+                        .suffix(" Mbps"),
+                );
+                let found = cfg
+                    .profiles
+                    .iter()
+                    .position(|p| nyor::matches_game(&p.process, &self.profile));
+                if ui
+                    .add_enabled(
+                        valid_name(&self.profile) && (found.is_some() || cfg.profiles.len() < 32),
+                        Button::new(if found.is_some() { "Update" } else { "Add" }),
+                    )
+                    .clicked()
+                {
+                    let item = Profile {
+                        process: self.profile.trim().to_owned(),
+                        mbps: self.profile_rate,
+                    };
+                    if let Some(i) = found {
+                        cfg.profiles[i] = item
+                    } else {
+                        cfg.profiles.push(item)
+                    }
+                    self.profile.clear();
+                }
+            });
+            cfg.profiles.retain(|p| {
+                ui.horizontal(|ui| {
+                    let remove = ui.small_button("Remove").clicked();
+                    if ui.small_button("Edit").clicked() {
+                        self.profile = p.process.clone();
+                        self.profile_rate = p.mbps
+                    }
+                    ui.label(format!("{}    {} Mbps", p.process, p.mbps));
+                    !remove
+                })
+                .inner
+            });
+        });
     }
     fn settings(&mut self, ui: &mut Ui) {
+        self.save_button(ui);
         card(ui, |ui| {
             let mut cfg = self.cfg.lock().unwrap();
-            ui.strong("Monitoring · this session");
+            ui.strong("Monitoring");
             sub(ui, "Router address · private IPv4");
             ui.horizontal(|ui| {
                 ui.text_edit_singleline(&mut self.router);
@@ -540,6 +659,27 @@ fn progress(ui: &mut Ui, j: &Job) {
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.update_data();
+        if let Some(t) = &self.tray {
+            for action in t.events.try_iter() {
+                match action.as_str() {
+                    "open" => {
+                        ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+                        ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+                        ctx.send_viewport_cmd(ViewportCommand::Focus);
+                    }
+                    "overlay" => self.overlay = !self.overlay,
+                    "auto" => self.mode = Mode::Auto,
+                    "normal" => self.mode = Mode::Normal,
+                    "gaming" => self.mode = Mode::Gaming,
+                    "exit" => ctx.send_viewport_cmd(ViewportCommand::Close),
+                    _ => {}
+                }
+            }
+        }
+        if self.overlay {
+            self.show_overlay(ctx);
+        }
+
         ctx.request_repaint_after(Duration::from_millis(if self.job.is_some() {
             200
         } else {
@@ -568,7 +708,7 @@ impl App {
                 ui.add_space(10.);
                 for (i, title) in PAGES.iter().enumerate() {
                     let active = self.page == i;
-                    let icon = ["◆", "♥", "▶", "↺", "⚙"][i];
+                    let icon = ["◆", "♥", "▶", "↺", "⚙", "▲"][i];
                     let b = Button::new(
                         RichText::new(if self.fold {
                             icon.into()
@@ -595,13 +735,26 @@ impl App {
                         self.page = i
                     }
                 }
+                if ui
+                    .button(if self.fold { "HUD" } else { "Gaming overlay" })
+                    .clicked()
+                {
+                    self.overlay = !self.overlay
+                }
+                if self.tray.is_some()
+                    && ui
+                        .button(if self.fold { "Hide" } else { "Hide to tray" })
+                        .clicked()
+                {
+                    ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+                }
                 ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                     sub(
                         ui,
                         if self.fold {
                             "Rust"
                         } else {
-                            "Rust   /   1.8.0 alpha 1"
+                            "Rust   /   1.8.0 alpha 2"
                         },
                     )
                 });
@@ -647,6 +800,7 @@ impl App {
                             }
                         });
                     }
+                    5 => self.performance(ui),
                     _ => self.settings(ui),
                 });
                 #[cfg(test)]
@@ -674,6 +828,7 @@ mod tests {
                     h.add(t, Probe::Reply(12));
                 }
                 app.traffic.push_back(Some([13., 4.]));
+                app.history.push_back([Some(20.), Some(52.), None, None]);
             }
             for fold in [true, false] {
                 app.fold = fold;
@@ -690,5 +845,153 @@ mod tests {
                 }
             }
         }
+    }
+}
+impl App {
+    fn save_button(&mut self, ui: &mut Ui) {
+        if ui.button("Save settings & profiles").clicked() {
+            let cfg = self.cfg.lock().unwrap();
+            let settings = Prefs {
+                games: cfg.games.clone(),
+                profiles: cfg.profiles.clone(),
+                router: cfg.router,
+                timeout: cfg.timeout,
+                adapter: cfg.adapter.clone(),
+                cap: self.cap,
+                mode: self.mode,
+                folded: self.fold,
+                target: self.target,
+            };
+            self.notice = match self.path.as_ref().map(|p| settings.save(p)) {
+                Some(Ok(())) => "Settings and profiles saved locally".into(),
+                _ => "Save failed. Check the settings and local folder access.".into(),
+            };
+        }
+        if !self.notice.is_empty() {
+            sub(ui, &self.notice);
+        }
+    }
+    fn performance(&mut self, ui: &mut Ui) {
+        card(ui, |ui| {
+            ui.strong("Live performance");
+            ui.columns(4, |cols| {
+                for (i, k) in ["CPU", "RAM", "GPU · 3D", "FPS"].iter().enumerate() {
+                    sub(&mut cols[i], *k);
+                    big(
+                        &mut cols[i],
+                        self.metrics[i].map_or("—".into(), |n| {
+                            format!("{n:.1}{}", if i == 3 { "" } else { "%" })
+                        }),
+                        if i % 2 == 0 { IRIS } else { MINT },
+                    )
+                }
+            });
+            sub(
+                ui,
+                "GPU shows the busiest Windows 3D engine. Missing readings appear as a dash.",
+            );
+            if ui
+                .button(if self.overlay {
+                    "Close overlay"
+                } else {
+                    "Show overlay"
+                })
+                .clicked()
+            {
+                self.overlay = !self.overlay
+            }
+        });
+        for row in 0..2 {
+            ui.columns(2, |cols| {
+                for (i, col) in cols.iter_mut().enumerate() {
+                    let idx = row * 2 + i;
+                    let series = self.history.iter().map(|a| a[idx]).collect::<Vec<_>>();
+                    chart(
+                        col,
+                        ["Processor", "Memory", "GPU engine", "Frame rate"][idx],
+                        &series,
+                        if idx == 3 { "FPS" } else { "%" },
+                        if i == 0 { IRIS } else { MINT },
+                        false,
+                    );
+                }
+            });
+        }
+        card(ui, |ui| {
+            ui.strong("Game frame rate");
+            sub(ui,"Drop one local live PresentMon CSV here. Use a single game capture with FrameTime or MsBetweenPresents in milliseconds. Readings expire after five seconds.");
+            let mut cfg = self.cfg.lock().unwrap();
+            if let Some(file) = ui
+                .ctx()
+                .input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
+            {
+                if file
+                    .extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("csv"))
+                    && matches!(file.components().next(),Some(std::path::Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_)))
+                {
+                    cfg.csv = Some(file);
+                    for past in &mut self.history {
+                        past[3] = None;
+                    }
+                    self.metrics[3] = None;
+                }
+            }
+            if let Some(p) = cfg.csv.as_ref() {
+                ui.label(p.file_name().unwrap_or_default().to_string_lossy());
+                if ui.button("Disconnect CSV").clicked() {
+                    cfg.csv = None;
+                    for past in &mut self.history {
+                        past[3] = None;
+                    }
+                    self.metrics[3] = None
+                }
+            }
+        });
+    }
+    fn show_overlay(&self, ctx: &Context) {
+        let health = &self.health[self.target];
+        let line = format!(
+            "{}   •   {}   •   {} loss",
+            NAMES[self.target],
+            ms(health.last()),
+            pct(health.stats(60).loss())
+        );
+        let stats = ["CPU", "RAM", "3D", "FPS"]
+            .into_iter()
+            .zip(self.metrics)
+            .map(|(k, v)| {
+                format!(
+                    "{k} {}",
+                    v.map_or("—".into(), |n| format!(
+                        "{n:.0}{}",
+                        if k == "FPS" { "" } else { "%" }
+                    ))
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("    ");
+        let id = ViewportId::from_hash_of("nyor.hud");
+        ctx.show_viewport_deferred(
+            id,
+            ViewportBuilder::default()
+                .with_title("NYOR HUD")
+                .with_inner_size([372., 76.])
+                .with_decorations(false)
+                .with_resizable(false)
+                .with_always_on_top()
+                .with_active(false)
+                .with_mouse_passthrough(true)
+                .with_position([24., 48.]),
+            move |ctx, _| {
+                CentralPanel::default()
+                    .frame(Frame::new().fill(PANEL).inner_margin(12))
+                    .show(ctx, |ui| {
+                        ui.colored_label(MINT, &line);
+                        sub(ui, stats.clone());
+                    });
+            },
+        );
+        ctx.request_repaint_of(id);
     }
 }

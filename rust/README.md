@@ -1,6 +1,6 @@
 # NYOR for Windows · Rust source preview
 
-![Rust dashboard rendered offline with sample data](dashboard.png)
+![Performance workspace rendered offline with simulated measurements](performance.png)
 
 The distribution hold in [SECURITY.md](../SECURITY.md) remains in effect. The Rust project has no dependency on the old executable or its updater. Changing languages does not resolve the original alert.
 
@@ -10,14 +10,27 @@ The distribution hold in [SECURITY.md](../SECURITY.md) remains in effect. The Ru
 | Network health | Concurrent Windows ICMP probes of the router, Cloudflare and Google, recent 60 samples, five minutes and session counts |
 | Gaming & files | LDPlayer defaults, editable process list, Auto, Gaming and Normal, one managed HTTPS transfer with pause, resume and cancellation |
 | History | Up to 200 recent events in memory |
-| Settings | Private router IPv4, timeout and network interface selection for this session |
+| Settings | Save router, timeout, adapter, target, sidebar state, game list, mode, cap and profiles |
+| Performance | CPU, RAM, busiest Windows 3D engine and optional frame rate with 60 samples per graph |
 
 The initial router is 192.168.110.1. All interfaces may count VPN traffic twice. Select a specific interface if needed. Probe errors are separate from timeouts. Jitter compares adjacent successful replies. Scores use the previous loss, delay and jitter formula after ten valid probes. They are estimates of ICMP quality.
 
 Game detection checks local process names. The default 20 Mbps cap is a pacing target for a NYOR file only. No router settings, system traffic, other apps or browser transfers are changed. Pauses and cancellation take effect between reads. File extension restrictions do not verify content. Direct links only, HTTPS with platform certificate checks, no redirects or automatic opening. The destination requires NTFS streams and hard links. Closing during a transfer can leave a partial file.
 
-No automatic migration, persistent profiles, overlay, tray integration, FPS tools, browser host, autorun or self-update in this alpha. Prior settings and history remain untouched. The root preview image is the C# design reference.
+No automatic migration, browser host, autorun or self-update in this alpha. Prior settings and history remain untouched. The root preview image is the C# design reference.
 
 ### Verification
 
 Use a Windows development environment with Rust and MSVC. CI runs cargo fmt --check, cargo test --locked and cargo check --locked --bin nyor. The layout fixture uses synthetic data and no live network workers. Cross-platform logic can also be checked with cargo test --locked --lib. Windows desktop interaction, actual network latency, file transfer throughput and Defender clearance remain separate checks before release.
+
+### Alpha 2 controls
+
+Use **Gaming & files** to add up to 32 process-specific limits. Auto chooses the first matching profile before the general process list. Manual Gaming uses the general limit. Normal removes pacing. Only NYOR transfers can be paced.
+
+Choose **Save settings & profiles** after editing. The local file is `%LOCALAPPDATA%\NYOR-Rust\settings.json`. A replacement keeps the previous version in `settings.previous.json`. URLs, CSV paths and performance history stay out of saved preferences. A corrupt configuration falls back to the previous file when available.
+
+**Hide to tray** is available when Windows creates the icon. The tray menu opens the main window, switches modes, toggles the overlay or exits. Closing the main window exits. The overlay is a separate click-through window for windowed or borderless games. Exclusive full-screen apps may cover it.
+
+Drop a local, single-game PresentMon CSV onto **Performance** for FPS. The parser expects simple comma-separated fields and a numeric FrameTime or MsBetweenPresents column in milliseconds. It reads up to 120 completed rows from the last 64 KiB and stops displaying the value after five seconds without file writes. It does not start a capture. Missing counters show a dash.
+
+The [synthetic benchmark](examples/sample_bench.rs) times the three-target statistics calculations only. It excludes ICMP, Windows counters, graphics and process enumeration. The Windows CI tests use simulated data and do not establish runtime performance or security clearance.

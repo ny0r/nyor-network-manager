@@ -74,4 +74,4 @@ jobs:
       - name: Test core, offline dashboard and transfer safeguards
         run: cargo test --locked
       - name: Check Windows desktop entry point without running it
-        run: cargo check --locked --bin nyor
+        run: cargo check --locked --all-targets

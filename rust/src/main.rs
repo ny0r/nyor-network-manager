@@ -2,9 +2,13 @@
 #[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
+mod gpu;
+#[cfg(windows)]
 mod monitor;
 #[cfg(windows)]
 mod transfer;
+#[cfg(windows)]
+mod tray;
 #[cfg(windows)]
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {

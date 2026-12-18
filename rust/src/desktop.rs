@@ -2303,6 +2303,24 @@ impl App {
             sub(ui,"Format checks can catch mismatched files. They cannot guarantee that a download is safe.");
         });
         card(ui, |ui| {
+            let v = nyor::update::view(
+                &nyor::update::State::Idle,
+                !nyor::update::TRUSTED_KEYS.is_empty(),
+            );
+            ui.strong("Updates");
+            big(ui, &v.headline, GOLD);
+            sub(ui, &v.detail);
+            ui.horizontal(|ui| {
+                ui.add_enabled(false, Button::new("Check for updates"));
+                ui.add_enabled(false, Button::new("Download"));
+                ui.add_enabled(false, Button::new("Install"));
+            });
+            sub(
+                ui,
+                "Preview only. Updates stay off while the release hold is active.",
+            );
+        });
+        card(ui, |ui| {
             ui.strong("Local data");
             ui.label(if self.remember {
                 "Game session recording is on."

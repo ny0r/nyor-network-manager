@@ -262,6 +262,81 @@ impl Journal {
         Ok(())
     }
 }
+/// A Cloudflare probe anomaly is an observation, not a game or ISP diagnosis.
+#[derive(Default)]
+pub struct Detector {
+    history: VecDeque<u32>,
+    high: u8,
+    missed: u8,
+    last: Option<u64>,
+    notified: Option<u64>,
+}
+impl Detector {
+    pub fn observe(&mut self, at: u64, probe: Probe, threshold: u32) -> Option<String> {
+        if self.last.is_some_and(|prev| at < prev || at - prev > 10) {
+            *self = Self::default();
+        }
+        self.last = Some(at);
+        let alert = match probe {
+            Error => {
+                self.high = 0;
+                self.missed = 0;
+                None
+            }
+            Timeout => {
+                self.high = 0;
+                self.missed = self.missed.saturating_add(1);
+                (self.missed == 3).then(|| "Cloudflare · 3 consecutive timeouts".to_owned())
+            }
+            Reply(ms) => {
+                self.missed = 0;
+                let mut prior: Vec<_> = self.history.iter().copied().collect();
+                prior.sort_unstable();
+                let base = prior.get(prior.len() / 2).copied().unwrap_or(0);
+                self.high = if prior.len() >= 10 && ms.saturating_sub(base) >= threshold {
+                    self.high.saturating_add(1)
+                } else {
+                    0
+                };
+                self.history.push_back(ms);
+                if self.history.len() > 30 {
+                    self.history.pop_front();
+                }
+                (self.high == 2).then(|| format!("Cloudflare · {ms} ms · usual {base} ms"))
+            }
+        };
+        if alert.is_some()
+            && self
+                .notified
+                .is_none_or(|prev| at.saturating_sub(prev) >= 30)
+        {
+            self.notified = Some(at);
+            alert
+        } else {
+            None
+        }
+    }
+}
+impl Session {
+    pub fn report(&self) -> String {
+        let average = if self.replies == 0 {
+            "unavailable".to_string()
+        } else {
+            format!("{:.1} ms", self.total_ms as f64 / self.replies as f64)
+        };
+        let peak = if self.replies == 0 {
+            "unavailable".to_string()
+        } else {
+            format!("{} ms", self.peak)
+        };
+        let delta = self.comparison.delta().map_or_else(
+            || "insufficient replies".to_string(),
+            |n| format!("{n:+.1} ms"),
+        );
+        format!("NYOR game session · {}\nDuration {}m {:02}s\nCloudflare ICMP · average {average} · peak {peak}\n{} replies · {} timeouts · {} local errors\nBoth public probes missed with router reply · {}\nBusy minus quiet · {delta} ({} busy replies, {} quiet replies)\nThese probes do not measure game server latency.",self.game,self.seconds/60,self.seconds%60,self.replies,self.misses,self.errors,self.both,self.comparison.busy.replies,self.comparison.quiet.replies)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

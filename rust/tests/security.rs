@@ -140,3 +140,73 @@ fn per_game_traffic_groups_are_separate_and_saved() {
     assert_eq!(saved[0].comparison.quiet.mean(), None);
     assert_eq!(saved[1].comparison.quiet.mean(), Some(11.));
 }
+
+#[test]
+fn spikes_need_history_and_consecutive_replies() {
+    use nyor::{insights::Detector, Probe::*};
+    let mut d = Detector::default();
+    for at in 0..10 {
+        assert!(d.observe(at, Reply(12), 40).is_none());
+    }
+    assert!(d.observe(10, Reply(52), 40).is_none());
+    assert!(d.observe(11, Error, 40).is_none());
+    assert!(d.observe(12, Reply(60), 40).is_none());
+    assert!(d
+        .observe(13, Reply(61), 40)
+        .unwrap()
+        .contains("usual 12 ms"));
+    for at in 14..18 {
+        assert!(d.observe(at, Timeout, 40).is_none());
+    }
+    assert!(d.observe(65, Reply(100), 40).is_none());
+    assert!(d.observe(66, Reply(100), 40).is_none());
+}
+#[test]
+fn repeated_timeout_notifications_do_not_flood() {
+    use nyor::{insights::Detector, Probe::*};
+    let mut d = Detector::default();
+    let alerts: Vec<_> = (0..60)
+        .filter(|&t| {
+            d.observe(t, if t == 40 { Reply(12) } else { Timeout }, 40)
+                .is_some()
+        })
+        .collect();
+    assert_eq!(alerts, [2, 43]);
+}
+#[test]
+fn session_report_handles_missing_latency() {
+    use nyor::insights::Session;
+    let mut s = Session {
+        game: "dnplayer".into(),
+        seconds: 125,
+        misses: 3,
+        ..Default::default()
+    };
+    let text = s.report();
+    assert!(
+        text.contains("2m 05s")
+            && text.contains("average unavailable")
+            && text.contains("3 timeouts")
+    );
+    s.replies = 2;
+    s.total_ms = 27;
+    s.peak = 16;
+    assert!(s.report().contains("average 13.5 ms"));
+}
+#[test]
+fn alpha8_overlay_upgrade() {
+    let mut v = serde_json::to_value(Prefs::default()).unwrap();
+    for k in ["alerts", "inset", "spike_ms"] {
+        v["hud"].as_object_mut().unwrap().remove(k);
+    }
+    let mut restored: Prefs = serde_json::from_value(v).unwrap();
+    assert_eq!(restored.hud.spike_ms, 40);
+    assert_eq!(restored.hud.inset, 20);
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("hud.json");
+    restored.hud.spike_ms = 0;
+    assert!(restored.save(&out).is_err());
+    restored.hud.spike_ms = 60;
+    restored.hud.inset = 201;
+    assert!(restored.save(&out).is_err());
+}

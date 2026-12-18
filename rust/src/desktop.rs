@@ -4,7 +4,7 @@ use crate::{
 };
 use eframe::egui::*;
 use nyor::{
-    insights::{now, Comparison, Journal, Pattern, Timeline, KINDS},
+    insights::{now, Comparison, Detector, Journal, Pattern, Timeline, KINDS},
     prefs::Hud,
 };
 use nyor::{
@@ -184,6 +184,8 @@ pub struct App {
     tray: Option<crate::tray::Tray>,
     overlay: bool,
     hud: Hud,
+    detector: Detector,
+    alert: Option<(u64, String)>,
     timeline: Timeline,
     comparison: Comparison,
     journal: Journal,
@@ -294,6 +296,8 @@ impl App {
             remember: pref.remember,
             confirm: false,
             show_log: false,
+            detector: Detector::default(),
+            alert: None,
             timeline: Timeline::default(),
             comparison: Comparison::default(),
             profile: String::new(),
@@ -344,6 +348,12 @@ impl App {
             }
             drop(cfg);
             self.timeline.add(r.probes);
+            if let Some(message) = self.detector.observe(r.at, r.probes[1], self.hud.spike_ms) {
+                self.event(message.clone());
+                if self.hud.alerts {
+                    self.alert = Some((r.at, message));
+                }
+            }
             self.comparison.observe(r.probes[1], r.rates);
             if self.remember {
                 self.journal
@@ -579,6 +589,13 @@ impl App {
                     .suffix(" Mbps")
                     .text("Gaming limit"),
             );
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Presets");
+                for value in [5, 10, 20, 30, 50, 75, 100] {
+                    ui.selectable_value(&mut self.cap, value, format!("{value} Mbps"));
+                }
+            });
+            sub(ui, "In Auto, a matching game profile overrides the preset.");
             sub(ui,"Auto applies the limit while a listed process runs. Normal removes it. Only NYOR transfers are affected.");
         });
         card(ui, |ui| {
@@ -768,6 +785,8 @@ impl App {
                     self.health[0] = Health::default();
                     self.timeline = Timeline::default();
                     self.comparison = Comparison::default();
+                    self.detector = Detector::default();
+                    self.alert = None;
                 }
             });
             if ui
@@ -780,6 +799,8 @@ impl App {
             {
                 self.timeline = Timeline::default();
                 self.comparison = Comparison::default();
+                self.detector = Detector::default();
+                self.alert = None;
             }
             let old = cfg.adapter.clone();
             ComboBox::from_label("Network adapter")
@@ -797,6 +818,8 @@ impl App {
             if old != cfg.adapter {
                 self.traffic.clear();
                 self.comparison = Comparison::default();
+                self.detector = Detector::default();
+                self.alert = None;
             }
         });
         card(ui, |ui| {
@@ -983,6 +1006,14 @@ impl App {
                         mid.y,
                     );
                     nav_icon(ui.painter(), anchor, i, c);
+                    if fade > 0.01 {
+                        let edge = response.rect.left_center() + vec2(2., 0.);
+                        ui.painter().rect_filled(
+                            Rect::from_center_size(edge, vec2(3., 23. * fade)),
+                            2.,
+                            accent.gamma_multiply(fade),
+                        );
+                    }
                     if !self.fold {
                         ui.painter().text(
                             anchor + vec2(17., 0.),
@@ -1039,6 +1070,15 @@ impl App {
                 });
                 if self.dead {
                     ui.colored_label(GOLD, "Monitoring stopped. Values are stale.");
+                }
+                if let Some(text) = self.active_alert().map(str::to_owned) {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(GOLD, text);
+                        if ui.small_button("Dismiss").clicked() {
+                            self.alert = None;
+                        }
+                    });
+                    ui.ctx().request_repaint_after(Duration::from_millis(500));
                 }
                 ui.add_space(8.);
                 let width_before = ui.available_width();
@@ -1211,6 +1251,11 @@ impl App {
             }
         });
     }
+    fn active_alert(&self) -> Option<&str> {
+        let (at, message) = self.alert.as_ref()?;
+        (self.hud.alerts && !self.dead && self.start.elapsed().as_secs().saturating_sub(*at) < 8)
+            .then_some(message.as_str())
+    }
     fn hud_text(&self) -> (String, String, String) {
         let health = &self.health[self.target];
         let mut line = format!(
@@ -1307,31 +1352,63 @@ impl App {
                     self.overlay = self.game.is_some();
                 }
             });
+            ui.add(
+                Slider::new(&mut self.hud.inset, 0..=200)
+                    .suffix(" px")
+                    .text("Corner inset"),
+            );
+            if ui
+                .checkbox(&mut self.hud.alerts, "Ping alerts in app and overlay")
+                .changed()
+            {
+                self.alert = None;
+            }
+            if ui
+                .add(
+                    Slider::new(&mut self.hud.spike_ms, 10..=250)
+                        .suffix(" ms")
+                        .text("Above usual ping"),
+                )
+                .changed()
+            {
+                self.detector = Detector::default();
+                self.alert = None;
+            }
+            sub(ui,"Cloudflare · 2 high replies or 3 timeouts in a row. Alerts are at least 30 seconds apart.");
             let (line, stats, traffic) = self.hud_text();
             self.hud.paint(ui, &line, &stats, &traffic);
         });
     }
     fn show_overlay(&self, ctx: &Context) {
         let (line, stats, traffic) = self.hud_text();
+        let alert = self.active_alert().map(str::to_owned);
         let hud = self.hud;
         let scale = hud.scale();
         let w = if hud.jitter { 492. } else { 376. } * scale;
-        let h = (48. + if hud.hardware { 28. } else { 0. } + if hud.traffic { 28. } else { 0. })
+        let h = (48.
+            + if alert.is_some() { 28. } else { 0. }
+            + if hud.hardware { 28. } else { 0. }
+            + if hud.traffic { 28. } else { 0. })
             * scale;
         let monitor = ctx
             .input(|i| i.viewport().monitor_size)
             .unwrap_or(vec2(1024., 720.));
+        let inset = hud.inset as f32;
+        let mx = (monitor.x - w).max(0.);
+        let my = (monitor.y - h).max(0.);
         let pos = [
             if hud.corner % 2 == 0 {
-                20.
+                inset
             } else {
-                (monitor.x - w - 20.).max(0.)
-            },
+                mx - inset
+            }
+            .clamp(0., mx),
             if hud.corner < 2 {
-                38.
+                18. + inset
             } else {
-                (monitor.y - h - 64.).max(0.)
-            },
+                my - 44. - inset
+            }
+            .clamp(0., my),
         ];
         let id = ViewportId::from_hash_of("nyor.hud");
         ctx.show_viewport_deferred(
@@ -1350,6 +1427,9 @@ impl App {
                     .frame(Frame::new().fill(PANEL).inner_margin(9))
                     .show_inside(root, |ui| {
                         hud.paint(ui, &line, &stats, &traffic);
+                        if let Some(message) = &alert {
+                            ui.label(RichText::new(message).color(GOLD).size(14. * scale));
+                        }
                     });
             },
         );
@@ -1441,6 +1521,25 @@ impl App {
                         },
                     );
                     ui.strong(format!("{}m {:02}s", s.seconds / 60, s.seconds % 60));
+                    if ui
+                        .small_button("Copy report")
+                        .on_hover_text("Copies the process name and session statistics")
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(s.report());
+                        ui.ctx().data_mut(|d| {
+                            d.insert_temp(Id::new("copied_report"), (s.started, Instant::now()))
+                        });
+                    }
+                    if ui
+                        .ctx()
+                        .data(|d| d.get_temp::<(u64, Instant)>(Id::new("copied_report")))
+                        .is_some_and(|(id, t)| {
+                            id == s.started && t.elapsed() < Duration::from_secs(2)
+                        })
+                    {
+                        ui.colored_label(MINT, "Copied");
+                    }
                 });
                 let avg = if s.replies > 0 {
                     format!("{:.1} ms", s.total_ms as f64 / s.replies as f64)
@@ -1492,6 +1591,8 @@ impl App {
             sub(ui,"Uses adapter traffic from all apps. These measurements cannot identify the cause of lag.");
             if ui.small_button("Restart comparison").clicked() {
                 self.comparison = Comparison::default();
+                self.detector = Detector::default();
+                self.alert = None;
             }
         });
         card(ui, |ui| {
@@ -1552,6 +1653,8 @@ impl App {
                 if ui.button("Reset timeline").clicked() {
                     self.timeline = Timeline::default();
                     self.comparison = Comparison::default();
+                    self.detector = Detector::default();
+                    self.alert = None;
                 }
             });
         });

@@ -108,3 +108,10 @@ In Settings, enable **Traffic & NYOR cap** and save to add the selected adapter'
 Diagnostics compares Cloudflare replies when download traffic is at most 1 Mbps with replies at 5 Mbps or more. Both groups exclude uploads above 1 Mbps, missing rates and local errors. Timeouts are counted separately. The difference appears after ten successful replies in each group. Restart the comparison to measure a fresh interval. Changing the adapter, router or timeout also resets the live comparison.
 
 History keeps independent totals for each detected game if recording is enabled. Old summaries have no traffic breakdown. A game summary covers the whole session even if the live comparison is reset. The rates cover all apps on the selected interfaces. Cloudflare ping cannot establish the game's latency or the cause of a slowdown.
+
+### Alpha 9 · Ping alerts and game reports
+
+- The app compares each Cloudflare reply with the upper median of the previous 30 replies after at least 10 replies. Two consecutive replies at least 40 ms above that baseline or three consecutive timeouts trigger an alert. Probe errors interrupt both streaks. After a gap longer than 10 seconds the detector starts fresh.
+- Alerts appear in the app and any visible overlay for eight seconds, with a 30-second cooldown during continuous monitoring. Dismiss an alert in the app. Settings lets you mute banners, adjust the threshold from 10 to 250 ms and move the overlay inward from the chosen corner. Events remain in memory even when muted. These probes do not establish game packet loss.
+- Enable recording in History to use **Copy report**. It writes a plain-text session summary including the process name to the clipboard on request. The app does not upload reports.
+- Gaming & files offers 5, 10, 20, 30, 50, 75 and 100 Mbps presets plus the custom slider. Auto still prefers a matching profile. Only NYOR transfers are paced. Save settings & profiles to retain changes.

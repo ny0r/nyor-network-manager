@@ -74,6 +74,8 @@ impl Prefs {
             && self.hud.corner < 4
             && self.hud.size <= 2
             && self.hud.color < 3
+            && (10..=250).contains(&self.hud.spike_ms)
+            && self.hud.inset <= 200
             && (1..=100).contains(&self.cap)
             && self.profiles.len() <= 32
             && self.profiles.iter().enumerate().all(|(i, p)| {
@@ -171,6 +173,9 @@ pub struct Hud {
     pub hardware: bool,
     pub jitter: bool,
     pub traffic: bool,
+    pub alerts: bool,
+    pub spike_ms: u32,
+    pub inset: u32,
     pub auto: bool,
 }
 impl Default for Hud {
@@ -182,6 +187,9 @@ impl Default for Hud {
             hardware: true,
             jitter: false,
             traffic: false,
+            alerts: true,
+            spike_ms: 40,
+            inset: 20,
             auto: false,
         }
     }

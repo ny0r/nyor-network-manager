@@ -31,6 +31,10 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: eframe::egui::ViewportBuilder::default()
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/nyor.png"))
+                    .expect("Embedded NYOR icon"),
+            )
             .with_inner_size([1150., 760.])
             .with_min_inner_size([860., 600.]),
         ..Default::default()

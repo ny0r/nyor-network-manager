@@ -156,6 +156,7 @@ fn gauge(ui: &mut Ui, s: Option<u32>, c: Color32) {
     );
 }
 pub struct App {
+    logo: TextureHandle,
     cfg: Arc<Mutex<Config>>,
     rx: Receiver<Round>,
     start: Instant,
@@ -242,7 +243,18 @@ impl App {
             csv: None,
         }));
         let start = Instant::now();
+        let mark = eframe::icon_data::from_png_bytes(include_bytes!("../assets/nyor.png"))
+            .expect("Embedded logo");
+        let logo = ctx.load_texture(
+            "nyor",
+            ColorImage::from_rgba_unmultiplied(
+                [mark.width as usize, mark.height as usize],
+                &mark.rgba,
+            ),
+            TextureOptions::LINEAR,
+        );
         Self {
+            logo,
             rx: if offline {
                 std::sync::mpsc::channel().1
             } else {
@@ -892,10 +904,26 @@ impl App {
             .frame(Frame::new().fill(panel).inner_margin(12))
             .show_inside(root, |ui| {
                 ui.horizontal(|ui| {
-                    if !self.fold {
-                        big(ui, "NYOR", accent);
+                    let mark = Image::new((self.logo.id(), vec2(32., 32.)));
+                    if self.fold {
+                        if ui
+                            .add(Button::image(mark).frame(false))
+                            .on_hover_text("Expand sidebar")
+                            .clicked()
+                        {
+                            self.fold = false;
+                        }
+                        return;
                     }
-                    if ui.button(if self.fold { "»" } else { "«" }).clicked() {
+                    ui.spacing_mut().item_spacing.x = 6.;
+                    ui.add(mark);
+                    ui.label(
+                        RichText::new("NYOR")
+                            .size(19.)
+                            .strong()
+                            .color(Color32::WHITE),
+                    );
+                    if ui.button("«").on_hover_text("Collapse sidebar").clicked() {
                         self.fold = !self.fold
                     }
                 });
@@ -980,7 +1008,7 @@ impl App {
                         if self.fold {
                             "Rust"
                         } else {
-                            "Rust   /   1.8.0 alpha 6"
+                            concat!("Rust   /   ", env!("CARGO_PKG_VERSION"))
                         },
                     )
                 });
@@ -1522,7 +1550,7 @@ impl HudView for Hud {
 impl App {
     fn security(&mut self, ui: &mut Ui) {
         card(ui, |ui| {
-            sub(ui, "NYOR   /   1.8.0 Alpha 4");
+            sub(ui, concat!("NYOR   /   ", env!("CARGO_PKG_VERSION")));
             big(ui, "Release on hold", GOLD);
             ui.label("The 1.7.0 archive remains under review. Keep quarantined files isolated.");
             sub(ui,"This panel describes application settings. It does not read your antivirus status.");

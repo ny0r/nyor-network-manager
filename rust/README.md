@@ -92,3 +92,11 @@ During an active download NYOR can reconnect twice after a body read failure, af
 The network check uses the running NYOR process as a controlled game profile. It verifies Auto detection and removal of the cap when the profile is cleared. A real game session, throughput and frame timing require a separate Windows gaming machine. On that machine compare the same scene with monitoring off and on, confirm the detected process, compare frame times and latency while downloading an approved test file, and verify recovery to Normal after exit.
 
 Publisher verification is read-only. Run Verify-Signer.ps1 with -Path and -ExpectedThumbprint from a trusted out-of-band source on a future signed candidate. CI tests rejection of an unsigned build. No certificate, private key, signing service or publication permission is included. The unresolved incident and distribution hold still apply.
+
+### Alpha 7 · App icon and transfer pacing
+
+![NYOR violet and mint icon](assets/nyor.png)
+
+The Windows x64 MSVC build uses the Windows SDK resource compiler to embed the ten-size ICO. The sidebar, window and tray use PNG renders of the same vector mark. Select the mark when the navigation is collapsed to expand it. Windows CI extracts the executable icon after the Defender scan and checks the two brand colors.
+
+Transfer pacing now accounts for short timer overruns between writes. A Windows loopback test interrupts a text file halfway through, removes the simulated gaming cap and checks the resumed contents, Internet zone tag and temporary file cleanup. A second test changes the validator and expects recovery to refuse the file. These tests exercise local writes using a test-only HTTP server. App links still require HTTPS. Local throughput is independent of ISP speeds or game performance.

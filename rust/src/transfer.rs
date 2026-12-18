@@ -97,10 +97,10 @@ fn recover(
     while c.retries.load(Relaxed) < 2 {
         let attempt = c.retries.fetch_add(1, Relaxed) + 1;
         for _ in 0..attempt * 10 {
-            wait(c, 0)?;
+            ready(c)?;
             thread::sleep(Duration::from_millis(100));
         }
-        wait(c, 0)?;
+        ready(c)?;
         let Ok(r) = client
             .get(url.clone())
             .header(ACCEPT_ENCODING, "identity")
@@ -126,14 +126,19 @@ fn recover(
 }
 fn fetch(input: &str, c: &Control) -> Result<String> {
     let url = parse(input)?;
-    let ext = nyor::policy::extension(url.path())
-        .ok_or("File type unavailable during security review")?;
-    wait(c, 0)?;
+
+    ready(c)?;
     let client = Client::builder()
         .redirect(Policy::none())
         .timeout(Duration::from_secs(3600))
         .connect_timeout(Duration::from_secs(12))
         .build()?;
+    let dir = dirs::download_dir().ok_or("Downloads folder unavailable")?;
+    download(client, url, c, &dir)
+}
+fn download(client: Client, url: Url, c: &Control, dir: &std::path::Path) -> Result<String> {
+    let ext = nyor::policy::extension(url.path())
+        .ok_or("File type unavailable during security review")?;
     let mut r = client
         .get(url.clone())
         .header(reqwest::header::ACCEPT_ENCODING, "identity")
@@ -157,7 +162,6 @@ fn fetch(input: &str, c: &Control) -> Result<String> {
     }
     let mut body: Box<dyn Read + '_> = Box::new(header.as_slice().chain(r));
     c.size.store(size.unwrap_or(0), Relaxed);
-    let dir = dirs::download_dir().ok_or("Downloads folder unavailable")?;
     let name = format!(
         "NYOR-{}.{}",
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos(),
@@ -173,13 +177,15 @@ fn fetch(input: &str, c: &Control) -> Result<String> {
         zone.push(":Zone.Identifier");
         File::create(zone)?.write_all(b"[ZoneTransfer]\r\nZoneId=3\r\n")?;
         let mut buf = [0; 16384];
+        let mut pace = Pace::default();
         loop {
-            wait(c, 0)?;
+            ready(c)?;
             let received = c.bytes.load(Relaxed);
             let n = match body.read(&mut buf) {
                 Ok(0) if size.is_none_or(|len| received == len) => break,
                 Ok(n) if n > 0 => n,
                 _ => {
+                    pace = Pace::default();
                     body = Box::new(recover(&client, &url, c, tag.as_deref(), size)?);
                     continue;
                 }
@@ -191,13 +197,13 @@ fn fetch(input: &str, c: &Control) -> Result<String> {
                 return Err("File exceeds 2 GiB".into());
             }
 
-            wait(c, n)?;
+            pace.wait(c, n)?;
             file.write_all(&buf[..n])?;
             c.bytes.fetch_add(n as u64, Relaxed);
         }
         file.sync_all()?;
         drop(file);
-        wait(c, 0)?;
+        ready(c)?;
         if size.is_some_and(|len| len != c.bytes.load(Relaxed)) {
             return Err("Incomplete download".into());
         }
@@ -208,21 +214,57 @@ fn fetch(input: &str, c: &Control) -> Result<String> {
     fs::remove_file(&part)?;
     res
 }
-fn wait(c: &Control, n: usize) -> Result<()> {
-    let start = Instant::now();
+fn ready(c: &Control) -> Result<()> {
     loop {
         if c.stop.load(Relaxed) {
             return Err("Cancelled".into());
         }
-        if c.paused.load(Relaxed) {
-            thread::sleep(Duration::from_millis(40));
-            continue;
-        }
-        let left = nyor::cost(n, c.cap.load(Relaxed)).saturating_sub(start.elapsed());
-        if left.is_zero() {
+        if !c.paused.load(Relaxed) {
             return Ok(());
         }
-        thread::sleep(left.min(Duration::from_millis(25)))
+        thread::sleep(Duration::from_millis(40));
+    }
+}
+
+// Carry short scheduler overruns across writes. Never build up a large burst
+// allowance while the network is stalled or the user has paused a transfer.
+#[derive(Default)]
+struct Pace {
+    schedule: Option<(u32, Instant)>,
+}
+impl Pace {
+    fn wait(&mut self, c: &Control, n: usize) -> Result<()> {
+        loop {
+            if c.paused.load(Relaxed) {
+                self.schedule = None;
+            }
+            ready(c)?;
+            let cap = c.cap.load(Relaxed);
+            if cap == 0 {
+                self.schedule = None;
+                return Ok(());
+            }
+            let now = Instant::now();
+            let base = self
+                .schedule
+                .filter(|(rate, t)| {
+                    *rate == cap && now.saturating_duration_since(*t) <= Duration::from_millis(30)
+                })
+                .map_or(now, |(_, t)| t);
+            let deadline = base + nyor::cost(n, cap);
+            while c.cap.load(Relaxed) == cap && !c.paused.load(Relaxed) {
+                if c.stop.load(Relaxed) {
+                    return Err("Cancelled".into());
+                }
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    self.schedule = Some((cap, deadline));
+                    return Ok(());
+                }
+                thread::sleep(left.min(Duration::from_millis(25)));
+            }
+            self.schedule = None;
+        }
     }
 }
 #[cfg(test)]
@@ -239,7 +281,7 @@ mod tests {
         let c = Control::default();
         c.paused.store(true, Relaxed);
         c.stop.store(true, Relaxed);
-        assert!(wait(&c, 123).is_err())
+        assert!(Pace::default().wait(&c, 123).is_err())
     }
 }
 
@@ -424,4 +466,115 @@ fn range_request_roundtrip_on_loopback() {
     assert_eq!(c.retries.load(Relaxed), 1);
     c.stop.store(true, Relaxed);
     assert!(recover(&client, &url, &c, Some("\"abc\""), Some(515)).is_err());
+}
+
+#[cfg(test)]
+mod integration {
+    use super::*;
+    use std::{
+        io::{BufRead, BufReader},
+        net::TcpListener,
+    };
+    fn fixture(changed: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let c = Arc::new(Control::default());
+        c.cap
+            .store(nyor::limit(nyor::Mode::Auto, true, 20), Relaxed);
+        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!(
+            "http://{}/fixture.txt",
+            socket.local_addr().unwrap()
+        ))
+        .unwrap();
+        let ctrl = c.clone();
+        let split = if changed { 65536 } else { 4_000_000 };
+        let total = 2 * split;
+        let worker = thread::spawn(move || {
+            let mut started = Instant::now();
+            for index in 0..2 {
+                let (mut stream, _) = socket.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                stream
+                    .set_write_timeout(Some(Duration::from_secs(15)))
+                    .unwrap();
+                let headers: Vec<_> = BufReader::new(&stream)
+                    .lines()
+                    .map(|l| l.unwrap().to_lowercase())
+                    .take_while(|l| !l.is_empty())
+                    .collect();
+                if index == 0 {
+                    started = Instant::now();
+                    write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nETag: \"original\"\r\nConnection: close\r\n\r\n").unwrap();
+                    stream.write_all(&vec![b'a'; split]).unwrap();
+                    // Deliberately close the connection with the second half missing.
+                    drop(stream);
+                    let timeout = Instant::now() + Duration::from_secs(15);
+                    while ctrl.retries.load(Relaxed) == 0 {
+                        assert!(Instant::now() < timeout);
+                        thread::sleep(Duration::from_millis(2));
+                    }
+                    let speed = split as f64 * 8.0 / started.elapsed().as_secs_f64() / 1e6;
+                    assert!(speed <= 20.5, "Cap exceeded: {speed}");
+                    println!("Capped local transfer {speed:.2} Mbps");
+                    ctrl.cap
+                        .store(nyor::limit(nyor::Mode::Auto, false, 20), Relaxed);
+                } else {
+                    assert!(headers.contains(&format!("range: bytes={split}-")));
+                    assert!(headers.contains(&"if-range: \"original\"".to_owned()));
+                    let etag = if changed { "different" } else { "original" };
+                    started = Instant::now();
+                    write!(stream,"HTTP/1.1 206 Partial Content\r\nContent-Length: {split}\r\nContent-Range: bytes {split}-{}/{total}\r\nETag: \"{etag}\"\r\nConnection: close\r\n\r\n",total-1).unwrap();
+                    if !changed {
+                        stream.write_all(&vec![b'b'; split]).unwrap();
+                    }
+                }
+            }
+            started
+        });
+        let client = Client::builder()
+            .no_proxy()
+            .redirect(Policy::none())
+            .timeout(Duration::from_secs(20))
+            .build()
+            .unwrap();
+        let result = download(client, url, &c, dir.path());
+        let finished = Instant::now();
+        let files: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        if changed {
+            assert!(result.unwrap_err().to_string().contains("same file"));
+            assert!(files.is_empty());
+            worker.join().unwrap();
+            return;
+        }
+        result.unwrap();
+        let start = worker.join().unwrap();
+        println!(
+            "Uncapped local transfer {:.2} Mbps",
+            split as f64 * 8.0 / finished.duration_since(start).as_secs_f64() / 1e6
+        );
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].extension().unwrap(), "txt");
+        let data = fs::read(&files[0]).unwrap();
+        assert_eq!(data.len(), total);
+        assert!(data[..split].iter().all(|v| *v == b'a'));
+        assert!(data[split..].iter().all(|v| *v == b'b'));
+        let mut zone = files[0].as_os_str().to_owned();
+        zone.push(":Zone.Identifier");
+        assert!(fs::read_to_string(zone).unwrap().contains("ZoneId=3"));
+        assert_eq!(c.retries.load(Relaxed), 1);
+        assert_eq!(c.cap.load(Relaxed), 0);
+    }
+    #[test]
+    fn interrupted_file_recovers_with_origin() {
+        fixture(false)
+    }
+    #[test]
+    fn changed_file_is_removed() {
+        fixture(true)
+    }
 }

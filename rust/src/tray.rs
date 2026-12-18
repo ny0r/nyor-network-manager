@@ -21,24 +21,12 @@ impl Tray {
             menu.append(&MenuItem::with_id(id, label, true, None))
                 .ok()?;
         }
-        let mut pixels = Vec::new();
-        for y in 0i32..32 {
-            for x in 0i32..32 {
-                let c = if (6..=25).contains(&y)
-                    && ((x - 7).abs() < 2 || (x - 24).abs() < 2 || (x - y).abs() < 2)
-                {
-                    [193, 179, 255, 255]
-                } else {
-                    [16, 16, 29, 255]
-                };
-                pixels.extend(c);
-            }
-        }
+        let image = eframe::icon_data::from_png_bytes(include_bytes!("../assets/tray.png")).ok()?;
         let icon = TrayIconBuilder::new()
             .with_tooltip("NYOR Network Manager")
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(true)
-            .with_icon(Icon::from_rgba(pixels, 32, 32).ok()?)
+            .with_icon(Icon::from_rgba(image.rgba, image.width, image.height).ok()?)
             .build()
             .ok()?;
         let (tx, events) = channel();

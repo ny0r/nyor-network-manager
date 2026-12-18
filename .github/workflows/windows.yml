@@ -80,7 +80,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or ($tree -match '^ttf-parser ') -or !($tree -match '^skrifa ')) { throw 'Unexpected font dependencies' }
           $tree -match '^skrifa '
       - name: Test core, offline dashboard and transfer safeguards
-        run: cargo test --locked
+        run: cargo test --locked -- --show-output
       - name: Check Windows desktop entry point without running it
         run: cargo check --locked --all-targets
   rust-defender:
@@ -148,6 +148,25 @@ jobs:
           $hits = Get-MpThreatDetection | Where-Object { $_.Resources -match 'nyor' }
           if ($hits) { throw 'Defender reported an NYOR detection' }
           Write-Host 'No NYOR detection reported for the temporary Rust samples.'
+          Add-Type -AssemblyName System.Drawing
+          $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($bin)
+          if (!$icon) { throw 'Missing Windows icon' }
+          try {
+            $bmp = $icon.ToBitmap()
+            try {
+              $mint = 0
+              $violet = 0
+              for ($x=0; $x -lt $bmp.Width; $x++) {
+                for ($y=0; $y -lt $bmp.Height; $y++) {
+                  $pixel = $bmp.GetPixel($x,$y)
+                  if ($pixel.G -gt 180 -and $pixel.R -lt 130 -and $pixel.B -gt 150) { $mint++ }
+                  if ($pixel.B -gt 210 -and $pixel.R -gt 125 -and $pixel.G -lt 200) { $violet++ }
+                }
+              }
+              if (!$mint -or !$violet) { throw 'NYOR icon colors missing' }
+              Write-Host "NYOR icon extracted at $($bmp.Width) px with violet and mint"
+            } finally { $bmp.Dispose() }
+          } finally { $icon.Dispose() }
           "NYOR_SCAN_HASH=$hash" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Run only the scanned Rust binary in offline self-test mode
         shell: powershell

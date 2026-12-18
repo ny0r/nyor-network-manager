@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+ <defs>
+  <linearGradient id="rim" x2=".65" y2="1"><stop stop-color="#bbb0ff"/><stop offset=".48" stop-color="#514683"/><stop offset="1" stop-color="#282744"/></linearGradient>
+  <radialGradient id="slate" cx=".14" cy="0" r="1.13"><stop stop-color="#51409b"/><stop offset=".5" stop-color="#211b47"/><stop offset="1" stop-color="#0c0b1d"/></radialGradient>
+  <linearGradient id="violet" x1=".27" y1="0" x2=".6" y2="1"><stop stop-color="#efeaff"/><stop offset=".5" stop-color="#bdabff"/><stop offset="1" stop-color="#8562ff"/></linearGradient>
+  <linearGradient id="signal" x1=".45" y1="0" x2=".55" y2="1"><stop stop-color="#77ffe0"/><stop offset=".65" stop-color="#2ddac7"/><stop offset="1" stop-color="#14789d"/></linearGradient>
+ </defs>
+ <rect x="4" y="4" width="248" height="248" rx="61" fill="url(#rim)"/>
+ <rect x="8" y="8" width="240" height="240" rx="57" fill="url(#slate)"/>
+ <path fill="url(#signal)" d="M146 170l21-65q14 8 35 5l-27 84q-4 11-17 9l-18-32z"/>
+ <path fill="url(#violet)" d="M34 201L77 66q4-12 17-12h17l-42 133q-5 14-18 14Z"/>
+ <path fill="#392779" opacity=".5" d="M78 65l17 40-7 23-14-52Z"/>
+ <path fill="url(#violet)" d="M78 64q4-10 16-10h21l60 140q-4 9-15 9h-23Z"/>
+ <circle cx="192" cy="69" r="26" fill="#65ffdc"/>
+ <circle cx="192" cy="69" r="10" fill="#142039"/>
+</svg>

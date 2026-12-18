@@ -273,6 +273,9 @@ pub fn verify_signature(
     if keys.is_empty() {
         return Err(UpdateError::NoTrustedKeys);
     }
+    if manifest.len() > MANIFEST_MAX_BYTES {
+        return Err(UpdateError::ManifestTooLarge);
+    }
     let sig: [u8; 64] = hex_array(signature_hex.trim()).ok_or(UpdateError::BadSignature)?;
     let sig = Signature::from_bytes(&sig);
     let mut message = Vec::with_capacity(SIGNING_CONTEXT.len() + manifest.len());
@@ -517,6 +520,13 @@ mod tests {
         parse_manifest(m.as_bytes(), "1.8.0-alpha.13", HOSTS)
     }
 
+    #[test]
+    fn signature_verification_rejects_oversized_input() {
+        assert_eq!(
+            verify_signature(&vec![0; MANIFEST_MAX_BYTES + 1], "", &[[0; 32]]),
+            Err(UpdateError::ManifestTooLarge)
+        );
+    }
     #[test]
     fn versions_order() {
         let v = |s| Version::parse(s).unwrap();

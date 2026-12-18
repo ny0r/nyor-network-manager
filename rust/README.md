@@ -1,12 +1,14 @@
 # NYOR for Windows · Rust source preview
 
-![Alpha 4 security panel rendered offline](security.png)
+![Alpha 13 dashboard with simulated readings](dashboard-iris.png)
+
+The dashboard previews use simulated network and FPS readings rendered offline. [Light theme](dashboard-light.png) · [Dashboard controls and scoring](#alpha-13--dashboard) · [Alpha 4 security panel](security.png)
 
 The distribution hold in [SECURITY.md](../SECURITY.md) remains in effect. The Rust project has no dependency on the old executable or its updater. Changing languages does not resolve the original alert.
 
 | Workspace | Current scope |
 | --- | --- |
-| Dashboard | Collapsible sidebar, three scores, latency, traffic and transfer status |
+| Dashboard | Collapsible sidebar, three network scores, customizable charts, daily usage, gaming score and transfer status |
 | Network health | Concurrent Windows ICMP probes of the router, Cloudflare and Google, recent 60 samples, five minutes and session counts |
 | Gaming & files | LDPlayer defaults, editable process list, Auto, Gaming and Normal, managed HTTPS queue with pause, resume, reorder and cancellation |
 | History | Up to 200 recent events in memory and optional local game summaries |

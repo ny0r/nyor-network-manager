@@ -12,6 +12,7 @@ use std::{
 };
 #[derive(Default)]
 pub struct Control {
+    pub retries: AtomicU32,
     pub paused: AtomicBool,
     pub stop: AtomicBool,
     pub bytes: AtomicU64,
@@ -52,22 +53,96 @@ fn parse(input: &str) -> Result<Url> {
     }
     Ok(url)
 }
+fn validator(headers: &reqwest::header::HeaderMap) -> Option<&str> {
+    let tag = headers.get(reqwest::header::ETAG)?.to_str().ok()?;
+    let opaque = tag.strip_prefix('"')?.strip_suffix('"')?;
+    (opaque.bytes().all(|b| b >= 33 && b != 34 && b < 127)
+        && headers.get_all(reqwest::header::ETAG).iter().count() == 1
+        && !headers.contains_key(reqwest::header::CONTENT_ENCODING))
+    .then_some(tag)
+}
+fn valid_part(
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+    tag: &str,
+    offset: u64,
+    total: u64,
+    length: Option<u64>,
+) -> bool {
+    use reqwest::header::CONTENT_RANGE;
+    status == reqwest::StatusCode::PARTIAL_CONTENT
+        && offset > 0
+        && offset < total
+        && length == Some(total - offset)
+        && validator(headers) == Some(tag)
+        && headers.get_all(CONTENT_RANGE).iter().count() == 1
+        && headers.get(CONTENT_RANGE).and_then(|v| v.to_str().ok())
+            == Some(format!("bytes {offset}-{}/{total}", total - 1).as_str())
+}
+fn recover(
+    client: &Client,
+    url: &Url,
+    c: &Control,
+    tag: Option<&str>,
+    size: Option<u64>,
+) -> Result<reqwest::blocking::Response> {
+    use reqwest::header::{ACCEPT_ENCODING, IF_RANGE, RANGE};
+    let offset = c.bytes.load(Relaxed);
+    let (Some(tag), Some(total)) = (tag, size) else {
+        return Err("Cannot verify partial file · retry from start".into());
+    };
+    if offset == 0 || offset >= total {
+        return Err("Transfer interrupted".into());
+    }
+    while c.retries.load(Relaxed) < 2 {
+        let attempt = c.retries.fetch_add(1, Relaxed) + 1;
+        for _ in 0..attempt * 10 {
+            wait(c, 0)?;
+            thread::sleep(Duration::from_millis(100));
+        }
+        wait(c, 0)?;
+        let Ok(r) = client
+            .get(url.clone())
+            .header(ACCEPT_ENCODING, "identity")
+            .header(RANGE, format!("bytes={offset}-"))
+            .header(IF_RANGE, tag)
+            .send()
+        else {
+            continue;
+        };
+        if !valid_part(
+            r.status(),
+            r.headers(),
+            tag,
+            offset,
+            total,
+            r.content_length(),
+        ) {
+            return Err("Server did not confirm the same file and range · retry from start".into());
+        }
+        return Ok(r);
+    }
+    Err("Recovery attempts exhausted · retry from start".into())
+}
 fn fetch(input: &str, c: &Control) -> Result<String> {
     let url = parse(input)?;
     let ext = nyor::policy::extension(url.path())
         .ok_or("File type unavailable during security review")?;
     wait(c, 0)?;
-    let mut r = Client::builder()
+    let client = Client::builder()
         .redirect(Policy::none())
         .timeout(Duration::from_secs(3600))
         .connect_timeout(Duration::from_secs(12))
-        .build()?
-        .get(url)
+        .build()?;
+    let mut r = client
+        .get(url.clone())
+        .header(reqwest::header::ACCEPT_ENCODING, "identity")
         .send()
         .map_err(|e| e.without_url())?;
     if r.status() != reqwest::StatusCode::OK {
         return Err(format!("HTTP {} · Direct links only", r.status()).into());
     }
+    let tag = validator(r.headers()).map(str::to_owned);
     let size = r.content_length();
     if size.is_some_and(|n| n > nyor::policy::MAX_BYTES) {
         return Err("File exceeds 2 GiB".into());
@@ -80,7 +155,7 @@ fn fetch(input: &str, c: &Control) -> Result<String> {
     if !nyor::policy::matches_header(&ext, &header) {
         return Err("File header does not match the requested format".into());
     }
-    let mut body = header.as_slice().chain(r);
+    let mut body: Box<dyn Read + '_> = Box::new(header.as_slice().chain(r));
     c.size.store(size.unwrap_or(0), Relaxed);
     let dir = dirs::download_dir().ok_or("Downloads folder unavailable")?;
     let name = format!(
@@ -100,13 +175,22 @@ fn fetch(input: &str, c: &Control) -> Result<String> {
         let mut buf = [0; 16384];
         loop {
             wait(c, 0)?;
-            let n = body.read(&mut buf).map_err(|_| "Transfer interrupted")?;
+            let received = c.bytes.load(Relaxed);
+            let n = match body.read(&mut buf) {
+                Ok(0) if size.is_none_or(|len| received == len) => break,
+                Ok(n) if n > 0 => n,
+                _ => {
+                    body = Box::new(recover(&client, &url, c, tag.as_deref(), size)?);
+                    continue;
+                }
+            };
+            if size.is_some_and(|len| received + n as u64 > len) {
+                return Err("Unexpected extra bytes".into());
+            }
             if !nyor::policy::check_size(c.bytes.load(Relaxed), n as u64) {
                 return Err("File exceeds 2 GiB".into());
             }
-            if n == 0 {
-                break;
-            }
+
             wait(c, n)?;
             file.write_all(&buf[..n])?;
             c.bytes.fetch_add(n as u64, Relaxed);
@@ -243,4 +327,101 @@ mod queue_tests {
         }
         assert!(q.add("https://example.com/21.png").is_err());
     }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use reqwest::{header::*, StatusCode};
+    #[test]
+    fn require_same_object_and_exact_range() {
+        let mut h = HeaderMap::new();
+        h.insert(ETAG, HeaderValue::from_static("\"abc\""));
+        h.insert(
+            CONTENT_RANGE,
+            HeaderValue::from_static("bytes 512-999/1000"),
+        );
+        let valid = |h: &HeaderMap| {
+            valid_part(
+                StatusCode::PARTIAL_CONTENT,
+                h,
+                "\"abc\"",
+                512,
+                1000,
+                Some(488),
+            )
+        };
+        assert!(valid(&h));
+        assert!(!valid_part(
+            StatusCode::OK,
+            &h,
+            "\"abc\"",
+            512,
+            1000,
+            Some(488)
+        ));
+        assert!(!valid_part(
+            StatusCode::PARTIAL_CONTENT,
+            &h,
+            "\"abc\"",
+            512,
+            1000,
+            Some(487)
+        ));
+        for v in [
+            "bytes 511-999/1000",
+            "bytes 512-999/*",
+            "bytes 512-998/1000",
+        ] {
+            let mut wrong = h.clone();
+            wrong.insert(CONTENT_RANGE, v.parse().unwrap());
+            assert!(!valid(&wrong));
+        }
+        for v in ["W/\"abc\"", "\"other\"", "abc"] {
+            h.insert(ETAG, v.parse().unwrap());
+            assert!(!valid(&h));
+        }
+        h.insert(ETAG, HeaderValue::from_static("\"abc\""));
+        h.insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        assert!(!valid(&h));
+    }
+}
+#[cfg(test)]
+#[test]
+fn range_request_roundtrip_on_loopback() {
+    // Test-only HTTP fixture. The user-facing parser still rejects HTTP.
+    let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = Url::parse(&format!(
+        "http://{}/fixture.txt",
+        socket.local_addr().unwrap()
+    ))
+    .unwrap();
+    let worker = thread::spawn(move || {
+        use std::io::{BufRead, BufReader};
+        let (mut stream, _) = socket.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(4)))
+            .unwrap();
+        let lines: Vec<_> = BufReader::new(&stream)
+            .lines()
+            .map(|l| l.unwrap().to_lowercase())
+            .take_while(|l| !l.is_empty())
+            .collect();
+        assert!(lines.contains(&"range: bytes=512-".to_owned()));
+        assert!(lines.contains(&"if-range: \"abc\"".to_owned()));
+        stream.write_all(b"HTTP/1.1 206 Partial Content\r\nETag: \"abc\"\r\nContent-Length: 3\r\nContent-Range: bytes 512-514/515\r\nConnection: close\r\n\r\nend").unwrap();
+    });
+    let c = Control::default();
+    c.bytes.store(512, Relaxed);
+    let client = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let r = recover(&client, &url, &c, Some("\"abc\""), Some(515)).unwrap();
+    assert_eq!(r.bytes().unwrap().as_ref(), b"end");
+    worker.join().unwrap();
+    assert_eq!(c.retries.load(Relaxed), 1);
+    c.stop.store(true, Relaxed);
+    assert!(recover(&client, &url, &c, Some("\"abc\""), Some(515)).is_err());
 }

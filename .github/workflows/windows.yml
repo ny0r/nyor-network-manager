@@ -114,7 +114,20 @@ jobs:
           $bin = (Resolve-Path 'rust/target/release/nyor.exe').Path
           $zip = Join-Path $env:RUNNER_TEMP 'nyor-rust-inspection.zip'
           $hash = (Get-FileHash -LiteralPath $bin -Algorithm SHA256).Hash
-          Write-Host "Rust signature status $((Get-AuthenticodeSignature $bin).Status)"
+          $sig = Get-AuthenticodeSignature $bin
+          Write-Host "Rust signature status $($sig.Status)"
+          if ($sig.Status -notin @('Valid','NotSigned')) { throw 'Invalid signature' }
+          if ($sig.Status -eq 'NotSigned') { Write-Host 'Inspection only. Unsigned build blocked for distribution.' }
+          if ($sig.Status -eq 'NotSigned') {
+            $blocked = $false
+            try { & ./rust/Verify-Signer.ps1 -Path $bin -ExpectedThumbprint ('0' * 40) }
+            catch {
+              if ($_.Exception.Message -ne 'A trusted Authenticode signature is required.') { throw }
+              $blocked = $true
+            }
+            if (!$blocked) { throw 'Unsigned sample passed publisher verification' }
+            Write-Host 'Unsigned sample rejected by publisher verification as expected.'
+          }
           Compress-Archive -LiteralPath $bin -DestinationPath $zip
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $archive = [IO.Compression.ZipFile]::OpenRead($zip)
@@ -197,7 +210,7 @@ jobs:
           $p.WaitForExit()
           Write-Host ($capture.GetAwaiter().GetResult())
           if ($p.ExitCode -eq 2) {
-            Write-Warning 'Window initialization unavailable. Interactive QA remains blocked.'
+            throw 'DirectX window initialization failed'
           } elseif ($p.ExitCode -ne 0) {
             throw "Window navigation failed with code $($p.ExitCode)"
           } else {

@@ -29,6 +29,7 @@ fn main() -> eframe::Result<()> {
         .nth(1)
         .is_some_and(|s| s == "--window-check");
     let options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Wgpu,
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1150., 760.])
             .with_min_inner_size([860., 600.]),
@@ -38,6 +39,16 @@ fn main() -> eframe::Result<()> {
         "NYOR   /   Network Manager     •     Rust preview",
         options,
         Box::new(move |cc| {
+            if check {
+                let info = cc
+                    .wgpu_render_state
+                    .as_ref()
+                    .expect("DirectX renderer")
+                    .adapter
+                    .get_info();
+                eprintln!("Renderer {:?} on {}", info.backend, info.name);
+                assert_eq!(info.backend, wgpu::Backend::Dx12);
+            }
             Ok(Box::new(if check {
                 desktop::App::window_check(&cc.egui_ctx)
             } else {
@@ -52,6 +63,19 @@ fn main() -> eframe::Result<()> {
         }
         if !desktop::CHECK_DONE.load(std::sync::atomic::Ordering::SeqCst) {
             std::process::exit(3)
+        }
+    }
+    if result.is_err() && !check {
+        // SAFETY: both strings are NUL-terminated and remain valid until the dialog closes.
+        unsafe {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
+            let msg: Vec<u16> = "NYOR could not open its window. Check DirectX 12 support and your display driver. No settings were reset.\0".encode_utf16().collect();
+            MessageBoxW(
+                std::ptr::null_mut(),
+                msg.as_ptr(),
+                windows_sys::w!("NYOR startup"),
+                MB_ICONERROR,
+            );
         }
     }
     result

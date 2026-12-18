@@ -194,12 +194,28 @@ pub fn network_check() {
         profiles: vec![],
         csv: None,
     };
-    let rx = start(Arc::new(Mutex::new(config)), Instant::now());
+    let shared = Arc::new(Mutex::new(config));
+    let rx = start(shared.clone(), Instant::now());
+    let mut detected = false;
+    let mut restored = false;
     let mut health: [nyor::Health; 3] = Default::default();
-    for _ in 0..20 {
+    for i in 0..20 {
+        if i == 3 {
+            shared.lock().unwrap().games = "nyor.exe".into();
+        }
+        if i == 12 {
+            shared.lock().unwrap().games.clear();
+        }
         let r = rx
             .recv_timeout(Duration::from_secs(6))
             .expect("monitor deadline");
+        let rate = nyor::limit(nyor::Mode::Auto, r.game.is_some(), 20);
+        if (4..12).contains(&i) && rate == 20 {
+            detected = true;
+        }
+        if i > 13 && detected && rate == 0 {
+            restored = true;
+        }
         for (h, p) in health.iter_mut().zip(r.probes) {
             h.add(r.at, p);
         }
@@ -213,5 +229,10 @@ pub fn network_check() {
         );
         assert_eq!(h.sent + h.errors, 20);
     }
+    assert!(
+        detected && restored,
+        "Process detection or restoration failed"
+    );
+    println!("Gaming check passed with NYOR as a process fixture, 20 Mbps to uncapped");
     assert!(health[0].sent > health[0].lost, "No loopback reply");
 }

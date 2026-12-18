@@ -79,6 +79,16 @@ Idle UI wakeups are scheduled once per second. Process enumeration runs about ev
 
 ### Alpha 5 release checks
 
-The scanned Rust executable supports three separate CI checks. The offline check drives navigation using synthetic pointer events before the 1,200-round simulation. The network check samples CPU and peak working set during 20 live rounds against loopback, Cloudflare and Google from the Windows runner. ICMP filtering on the runner may prevent public replies. These measurements describe the runner only. The window check requests an actual desktop window and exercises all eight navigation targets with programmatic clicks. A window initialization warning means that interactive testing is still required.
+The scanned Rust executable supports three separate CI checks. The offline check drives navigation using synthetic pointer events before the 1,200-round simulation. The network check samples CPU and peak working set during 20 live rounds against loopback, Cloudflare and Google from the Windows runner. ICMP filtering on the runner may prevent public replies. These measurements describe the runner only. The window check requests an actual desktop window and exercises all eight navigation targets with programmatic clicks. Alpha 6 requires a successful native window check.
 
 The distribution hold remains in force. No signing, release upload, native browser integration or automatic installer is enabled. Real-device gaming, actual transfers, tray recovery, hardware rendering, the original Defender investigation and final package approval remain separate release checks.
+
+### Alpha 6 · Windows startup and interrupted downloads
+
+The Windows renderer uses wgpu with DirectX 12. A normal initialization failure shows a Windows dialog. CI checks the adapter backend and all eight navigation targets. A failed window check now fails the job. Keep Cargo.lock under review when updating dependencies. The GPU allocator and wgpu-hal need compatible Windows bindings.
+
+During an active download NYOR can reconnect twice after a body read failure, after the header has been validated and written. The original must have a known length and strong ETag. The response must match the requested byte range, ETag and remaining length exactly. An unverifiable response stops the job. Restart that file by adding its link again. No URL or resume data is saved across restarts.
+
+The network check uses the running NYOR process as a controlled game profile. It verifies Auto detection and removal of the cap when the profile is cleared. A real game session, throughput and frame timing require a separate Windows gaming machine. On that machine compare the same scene with monitoring off and on, confirm the detected process, compare frame times and latency while downloading an approved test file, and verify recovery to Normal after exit.
+
+Publisher verification is read-only. Run Verify-Signer.ps1 with -Path and -ExpectedThumbprint from a trusted out-of-band source on a future signed candidate. CI tests rejection of an unsigned build. No certificate, private key, signing service or publication permission is included. The unresolved incident and distribution hold still apply.

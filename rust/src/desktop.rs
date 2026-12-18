@@ -475,6 +475,13 @@ impl App {
                 ui.separator();
                 if let Some(j) = &self.job {
                     progress(ui, j);
+                    let tries = j.ctrl.retries.load(Relaxed);
+                    if tries > 0 {
+                        sub(
+                            ui,
+                            format!("Connection interrupted · recovery attempt {tries} of 2"),
+                        );
+                    }
                 } else {
                     sub(ui, "No active NYOR download");
                 }
@@ -582,6 +589,13 @@ impl App {
             }
             if let Some(j) = &self.job {
                 progress(ui, j);
+                let tries = j.ctrl.retries.load(Relaxed);
+                if tries > 0 {
+                    sub(
+                        ui,
+                        format!("Connection interrupted · recovery attempt {tries} of 2"),
+                    );
+                }
                 ui.horizontal(|ui| {
                     let c = &j.ctrl;
                     if ui
@@ -966,7 +980,7 @@ impl App {
                         if self.fold {
                             "Rust"
                         } else {
-                            "Rust   /   1.8.0 alpha 5"
+                            "Rust   /   1.8.0 alpha 6"
                         },
                     )
                 });

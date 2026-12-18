@@ -156,3 +156,12 @@ Choose a target to see its ping history, jitter and recent loss. The three rings
 ### Update engine core (not active)
 
 `update`, `rollback` and the settings `schema` field are library code only. Nothing calls the engine, no network or launch code exists in it, and CI enforces both. Release metadata must carry a detached Ed25519 signature that verifies against `update::TRUSTED_KEYS`, which is empty until the publisher commits a public key. Downloads are checked for size and SHA-256, installs keep the previous file and a settings snapshot, and an unconfirmed update is undone at the next start. Authenticode verification with `Verify-Signer.ps1` and a Windows install path remain before any release, and the hold in SECURITY.md is unchanged.
+
+#### Release signing procedure
+
+1. On an offline machine run `openssl rand -hex 32 > nyor-release.seed`. Keep the seed offline and backed up. It is ignored by Git and must never be committed.
+2. Run `cargo run --example release_tool -- pubkey nyor-release.seed` and commit the printed 32 bytes to `update::TRUSTED_KEYS`. Remove the test that requires the list to be empty in the same change.
+3. For each release, publish `release.json` (schema 1) and sign it with `release_tool sign`. Publish the hex output as `release.json.sig`. Always run `release_tool check` against the published bytes before announcing.
+4. To rotate, add the new public key beside the old one, ship that build, then remove the old key in a later release.
+
+The signature covers the exact manifest bytes, so any later edit invalidates it. A signed manifest still requires the SHA-256 match and, before installation, the Authenticode check. None of this lifts the hold in SECURITY.md.

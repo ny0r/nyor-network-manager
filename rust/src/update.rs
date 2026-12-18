@@ -422,15 +422,15 @@ pub struct View {
 pub fn view(state: &State, keys_configured: bool) -> View {
     let (headline, detail, check, download, install) = match state {
         State::Idle if !keys_configured => (
-            "Updates unavailable".to_owned(),
-            "No release signing key is configured in this build.".to_owned(),
+            "Updates paused".to_owned(),
+            "Distribution is suspended pending security review. No release signing key is configured.".to_owned(),
             false,
             false,
             false,
         ),
         State::Idle => (
-            "Up to date".into(),
-            "No check in progress.".into(),
+            "Ready to check".into(),
+            "No update check in progress.".into(),
             true,
             false,
             false,
@@ -482,8 +482,8 @@ pub fn view(state: &State, keys_configured: bool) -> View {
         headline,
         detail,
         can_check: check,
-        can_download: download,
-        can_install: install,
+        can_download: download && keys_configured,
+        can_install: install && keys_configured,
     }
 }
 /// One-line status for the Security panel.
@@ -706,6 +706,9 @@ mod tests {
         assert!(!view(&State::Staged, false).can_install);
         assert!(view(&State::Staged, true).can_install);
         assert!(!view(&State::Idle, false).can_check);
+        assert_eq!(view(&State::Idle, false).headline, "Updates paused");
+        assert!(!view(&State::Available(r), false).can_download);
+        assert_eq!(view(&State::Idle, true).headline, "Ready to check");
         assert!(view(&State::Failed("Download stopped".into()), true)
             .detail
             .contains("Nothing was changed"));

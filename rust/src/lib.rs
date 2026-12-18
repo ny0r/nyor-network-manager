@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 pub mod frames;
+pub mod insights;
 pub mod prefs;
 use std::{collections::VecDeque, time::Duration};
 #[derive(Clone, Copy, Debug, PartialEq)]

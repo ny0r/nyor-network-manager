@@ -13,6 +13,10 @@ pub struct Profile {
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Prefs {
+    #[serde(default)]
+    pub hud: Hud,
+    #[serde(default)]
+    pub remember: bool,
     pub router: Ipv4Addr,
     pub timeout: u32,
     pub games: String,
@@ -35,6 +39,8 @@ impl Default for Prefs {
             profiles: vec![],
             folded: false,
             target: 1,
+            hud: Hud::default(),
+            remember: false,
         }
     }
 }
@@ -58,6 +64,9 @@ impl Prefs {
             && self.games.chars().count() <= 512
             && self.adapter.len() <= 1024
             && self.target < 3
+            && self.hud.corner < 4
+            && self.hud.size <= 2
+            && self.hud.color < 3
             && (1..=100).contains(&self.cap)
             && self.profiles.len() <= 32
             && self.profiles.iter().enumerate().all(|(i, p)| {
@@ -93,7 +102,7 @@ impl Prefs {
         let mut f = tempfile::NamedTempFile::new_in(dir)?;
         f.write_all(&serde_json::to_vec_pretty(self)?)?;
         f.as_file().sync_all()?;
-        if path.exists() {
+        if path.exists() && Self::load(path).is_ok() {
             let backup = path.with_extension("previous.json");
             let mut old = tempfile::NamedTempFile::new_in(dir)?;
             io::copy(&mut fs::File::open(path)?.take(65536), &mut old)?;
@@ -144,4 +153,39 @@ mod tests {
         assert!(s.validate().is_err());
         assert!(!valid_name("a,b"));
     }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(default)]
+pub struct Hud {
+    pub corner: usize,
+    pub size: usize,
+    pub color: usize,
+    pub hardware: bool,
+    pub jitter: bool,
+    pub auto: bool,
+}
+impl Default for Hud {
+    fn default() -> Self {
+        Self {
+            corner: 0,
+            size: 1,
+            color: 0,
+            hardware: true,
+            jitter: false,
+            auto: false,
+        }
+    }
+}
+#[test]
+fn alpha2_compatible() {
+    let mut v = serde_json::to_value(Prefs::default()).unwrap();
+    for key in ["hud", "remember"] {
+        v.as_object_mut().unwrap().remove(key);
+    }
+    let mut p: Prefs = serde_json::from_value(v).unwrap();
+    assert_eq!(p.hud, Hud::default());
+    assert!(!p.remember);
+    p.hud.size = 10;
+    assert!(p.validate().is_err());
 }

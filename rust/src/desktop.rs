@@ -4,6 +4,10 @@ use crate::{
 };
 use eframe::egui::*;
 use nyor::{
+    insights::{now, Journal, Pattern, Timeline, KINDS},
+    prefs::Hud,
+};
+use nyor::{
     limit,
     prefs::{game_cap, valid_name, Prefs, Profile},
     Health, Mode, Probe,
@@ -26,13 +30,14 @@ const MINT: Color32 = Color32::from_rgb(64, 220, 193);
 const GOLD: Color32 = Color32::from_rgb(255, 192, 101);
 const MUTED: Color32 = Color32::from_rgb(167, 169, 192);
 const NAMES: [&str; 3] = ["Router", "Cloudflare", "Google"];
-const PAGES: [&str; 6] = [
+const PAGES: [&str; 7] = [
     "Dashboard",
     "Network health",
     "Gaming & files",
     "History",
     "Settings",
     "Performance",
+    "Diagnostics",
 ];
 fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     Frame::new()
@@ -170,6 +175,13 @@ pub struct App {
     dead: bool,
     tray: Option<crate::tray::Tray>,
     overlay: bool,
+    hud: Hud,
+    timeline: Timeline,
+    journal: Journal,
+    remember: bool,
+    confirm: bool,
+    show_log: bool,
+
     metrics: [Option<f64>; 4],
     history: VecDeque<[Option<f64>; 4]>,
     profile: String,
@@ -245,11 +257,17 @@ impl App {
             message: String::new(),
             fold: pref.folded,
             dead: false,
+            journal: Journal::open(path.as_ref().map(|p| p.with_file_name("sessions.json"))),
             path,
             notice,
             metrics: [None; 4],
             history: VecDeque::new(),
             overlay: false,
+            hud: pref.hud,
+            remember: pref.remember,
+            confirm: false,
+            show_log: false,
+            timeline: Timeline::default(),
             profile: String::new(),
             profile_rate: 20,
             tray: if cfg!(test) {
@@ -292,8 +310,13 @@ impl App {
                 || r.cfg.games != cfg.games
                 || r.cfg.profiles != cfg.profiles
                 || r.cfg.csv != cfg.csv
+                || r.cfg.timeout != cfg.timeout
             {
                 continue;
+            }
+            self.timeline.add(r.probes);
+            if self.remember {
+                self.journal.update(r.game.as_deref(), r.at, r.probes);
             }
             self.metrics = r.metrics;
             self.history.push_back(r.metrics);
@@ -302,6 +325,9 @@ impl App {
             }
             self.adapters = r.adapters;
             if self.game != r.game {
+                if self.hud.auto {
+                    self.overlay = r.game.is_some();
+                }
                 self.game = r.game;
                 self.event(format!(
                     "Game   /   {}",
@@ -604,6 +630,7 @@ impl App {
     }
     fn settings(&mut self, ui: &mut Ui) {
         self.save_button(ui);
+        self.hud_controls(ui);
         card(ui, |ui| {
             let mut cfg = self.cfg.lock().unwrap();
             ui.strong("Monitoring");
@@ -618,13 +645,19 @@ impl App {
                 if ui.add_enabled(ip.is_some(), Button::new("Apply")).clicked() {
                     cfg.router = ip.unwrap();
                     self.health[0] = Health::default();
+                    self.timeline = Timeline::default();
                 }
             });
-            ui.add(
-                Slider::new(&mut cfg.timeout, 250..=5000)
-                    .suffix(" ms")
-                    .text("Ping timeout"),
-            );
+            if ui
+                .add(
+                    Slider::new(&mut cfg.timeout, 250..=5000)
+                        .suffix(" ms")
+                        .text("Ping timeout"),
+                )
+                .changed()
+            {
+                self.timeline = Timeline::default();
+            }
             let old = cfg.adapter.clone();
             ComboBox::from_label("Network adapter")
                 .selected_text(if old.is_empty() {
@@ -708,7 +741,7 @@ impl App {
                 ui.add_space(10.);
                 for (i, title) in PAGES.iter().enumerate() {
                     let active = self.page == i;
-                    let icon = ["◆", "♥", "▶", "↺", "⚙", "▲"][i];
+                    let icon = ["◆", "♥", "▶", "↺", "⚙", "↗", "✚"][i];
                     let b = Button::new(
                         RichText::new(if self.fold {
                             icon.into()
@@ -754,7 +787,7 @@ impl App {
                         if self.fold {
                             "Rust"
                         } else {
-                            "Rust   /   1.8.0 alpha 2"
+                            "Rust   /   1.8.0 alpha 3"
                         },
                     )
                 });
@@ -785,21 +818,8 @@ impl App {
                     0 => self.dashboard(ui),
                     1 => self.health(ui),
                     2 => self.files(ui),
-                    3 => {
-                        card(ui, |ui| {
-                            ui.strong("Session events");
-                            sub(ui, "Most recent 200 events · elapsed seconds");
-                            if ui.button("Clear history").clicked() {
-                                self.log.clear();
-                            }
-                            if self.log.is_empty() {
-                                sub(ui, "No events yet")
-                            }
-                            for line in &self.log {
-                                ui.label(line);
-                            }
-                        });
-                    }
+                    3 => self.sessions(ui),
+                    6 => self.diagnostics(ui),
                     5 => self.performance(ui),
                     _ => self.settings(ui),
                 });
@@ -823,12 +843,16 @@ mod tests {
         for size in [vec2(860., 600.), vec2(1150., 760.)] {
             let ctx = Context::default();
             let mut app = App::new(&ctx);
+            app.hud.size = 2;
+            app.hud.jitter = true;
             for t in 0..60 {
                 for h in &mut app.health {
                     h.add(t, Probe::Reply(12));
                 }
                 app.traffic.push_back(Some([13., 4.]));
                 app.history.push_back([Some(20.), Some(52.), None, None]);
+                app.timeline
+                    .add([Probe::Reply(0), Probe::Timeout, Probe::Timeout]);
             }
             for fold in [true, false] {
                 app.fold = fold;
@@ -861,6 +885,8 @@ impl App {
                 mode: self.mode,
                 folded: self.fold,
                 target: self.target,
+                remember: self.remember,
+                hud: self.hud,
             };
             self.notice = match self.path.as_ref().map(|p| settings.save(p)) {
                 Some(Ok(())) => "Settings and profiles saved locally".into(),
@@ -949,9 +975,9 @@ impl App {
             }
         });
     }
-    fn show_overlay(&self, ctx: &Context) {
+    fn hud_text(&self) -> (String, String) {
         let health = &self.health[self.target];
-        let line = format!(
+        let mut line = format!(
             "{}   •   {}   •   {} loss",
             NAMES[self.target],
             ms(health.last()),
@@ -971,27 +997,329 @@ impl App {
             })
             .collect::<Vec<_>>()
             .join("    ");
+        if self.hud.jitter {
+            line.push_str(&format!(
+                "   •   Jitter {}",
+                health
+                    .stats(60)
+                    .jitter()
+                    .map_or("—".into(), |x| format!("{x:.1} ms"))
+            ));
+        }
+        if self.dead {
+            line = "Monitoring stopped".into();
+            return (line, String::new());
+        }
+        (line, stats)
+    }
+    fn hud_controls(&mut self, ui: &mut Ui) {
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong("Gaming overlay");
+                if ui
+                    .button(if self.overlay { "Hide" } else { "Show" })
+                    .clicked()
+                {
+                    self.overlay = !self.overlay
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (i, k) in ["Top left", "Top right", "Bottom left", "Bottom right"]
+                    .iter()
+                    .enumerate()
+                {
+                    ui.selectable_value(&mut self.hud.corner, i, *k);
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                for (i, k) in ["Small", "Medium", "Large"].iter().enumerate() {
+                    ui.selectable_value(&mut self.hud.size, i, *k);
+                }
+                ui.separator();
+                for (i, k) in ["Mint", "Iris", "Gold"].iter().enumerate() {
+                    ui.selectable_value(
+                        &mut self.hud.color,
+                        i,
+                        RichText::new(*k).color([MINT, IRIS, GOLD][i]),
+                    );
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut self.hud.hardware, "Hardware & FPS");
+                ui.checkbox(&mut self.hud.jitter, "Jitter");
+                if ui
+                    .checkbox(&mut self.hud.auto, "Follow game detection")
+                    .changed()
+                    && self.hud.auto
+                {
+                    self.overlay = self.game.is_some();
+                }
+            });
+            let (line, stats) = self.hud_text();
+            self.hud.paint(ui, &line, &stats);
+        });
+    }
+    fn show_overlay(&self, ctx: &Context) {
+        let (line, stats) = self.hud_text();
+        let hud = self.hud;
+        let scale = hud.scale();
+        let w = if hud.jitter { 492. } else { 376. } * scale;
+        let h = if hud.hardware { 76. } else { 48. } * scale;
+        let monitor = ctx
+            .input(|i| i.viewport().monitor_size)
+            .unwrap_or(vec2(1024., 720.));
+        let pos = [
+            if hud.corner % 2 == 0 {
+                20.
+            } else {
+                (monitor.x - w - 20.).max(0.)
+            },
+            if hud.corner < 2 {
+                38.
+            } else {
+                (monitor.y - h - 64.).max(0.)
+            },
+        ];
         let id = ViewportId::from_hash_of("nyor.hud");
         ctx.show_viewport_deferred(
             id,
             ViewportBuilder::default()
                 .with_title("NYOR HUD")
-                .with_inner_size([372., 76.])
+                .with_inner_size([w, h])
                 .with_decorations(false)
                 .with_resizable(false)
                 .with_always_on_top()
                 .with_active(false)
                 .with_mouse_passthrough(true)
-                .with_position([24., 48.]),
+                .with_position(pos),
             move |ctx, _| {
                 CentralPanel::default()
-                    .frame(Frame::new().fill(PANEL).inner_margin(12))
+                    .frame(Frame::new().fill(PANEL).inner_margin(9))
                     .show(ctx, |ui| {
-                        ui.colored_label(MINT, &line);
-                        sub(ui, stats.clone());
+                        hud.paint(ui, &line, &stats);
                     });
             },
         );
         ctx.request_repaint_of(id);
+    }
+    fn sessions(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.show_log, false, "Game sessions");
+            ui.selectable_value(&mut self.show_log, true, "Network events");
+        });
+        if self.show_log {
+            card(ui, |ui| {
+                sub(ui, "Latest 200 events · this run only");
+                if ui.button("Clear events").clicked() {
+                    self.log.clear();
+                }
+                if self.log.is_empty() {
+                    sub(ui, "No events yet")
+                }
+                for line in &self.log {
+                    ui.label(line);
+                }
+            });
+            return;
+        }
+        card(ui, |ui| {
+            if ui
+                .checkbox(&mut self.remember, "Record game sessions on this PC")
+                .changed()
+                && !self.remember
+            {
+                self.journal
+                    .update(None, self.start.elapsed().as_secs(), [Probe::Error; 3]);
+            }
+            sub(
+                ui,
+                "Keeps up to 100 summaries. Save your choice for the next launch.",
+            );
+            self.save_button(ui);
+            if let Some(w) = &self.journal.warning {
+                ui.colored_label(GOLD, w);
+            }
+            if self.confirm {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Delete all summaries").clicked() {
+                        if self.journal.clear().is_err() {
+                            self.notice = "Could not delete history".into();
+                        }
+                        self.confirm = false;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.confirm = false;
+                    }
+                });
+            } else if ui.small_button("Clear saved history").clicked() {
+                self.confirm = true;
+            }
+        });
+        ui.add_space(4.);
+        sub(ui,"Cloudflare latency and timeouts   /   Both counts simultaneous internet timeouts with a router reply.");
+        let clock = now();
+        let current = self.journal.current.is_some();
+        if !current && self.journal.saved.is_empty() {
+            sub(
+                ui,
+                "No saved games yet. Enable recording and start a matching game.",
+            );
+        }
+        for (i, s) in self
+            .journal
+            .current
+            .iter()
+            .chain(self.journal.saved.iter())
+            .take(100)
+            .enumerate()
+        {
+            card(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(IRIS, &s.game);
+                    let age = clock.saturating_sub(s.started);
+                    sub(
+                        ui,
+                        if i == 0 && current {
+                            "Live".to_owned()
+                        } else if age < 3600 {
+                            format!("Started {} min ago", age / 60)
+                        } else {
+                            format!("Started {} h ago", age / 3600)
+                        },
+                    );
+                    ui.strong(format!("{}m {:02}s", s.seconds / 60, s.seconds % 60));
+                });
+                let avg = if s.replies > 0 {
+                    format!("{:.1} ms", s.total_ms as f64 / s.replies as f64)
+                } else {
+                    "—".into()
+                };
+                let peak = if s.replies > 0 {
+                    format!("{} ms", s.peak)
+                } else {
+                    "—".into()
+                };
+                sub(ui,format!("Average {avg}   •   Peak {peak}   •   Missed {} / {}   •   Both {}   •   Errors {}",s.misses,s.replies.saturating_add(s.misses),s.both,s.errors));
+            });
+        }
+    }
+    fn diagnostics(&mut self, ui: &mut Ui) {
+        let n = self.timeline.0.len();
+        let focus = self.timeline.focus();
+        card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong("Connection check");
+                sub(ui, format!("{n} recent rounds"));
+            });
+            if let Some(f) = focus {
+                sub(
+                    ui,
+                    if f == Pattern::Clear {
+                        "Current window"
+                    } else {
+                        "Most recent exception"
+                    },
+                );
+                big(ui, f.title(), tint(f));
+                ui.label(f.advice());
+            } else {
+                sub(ui, "Waiting for the first monitoring round…");
+            }
+        });
+        card(ui, |ui| {
+            ui.strong("Reply timeline");
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.), Sense::hover());
+            let dx = r.width() / 60.;
+            for i in 0..60 {
+                let color = self
+                    .timeline
+                    .0
+                    .iter()
+                    .rev()
+                    .nth(i)
+                    .copied()
+                    .map_or(BORDER, tint);
+                let x = r.right() - dx * (i + 1) as f32;
+                ui.painter().rect_filled(
+                    Rect::from_min_size(pos2(x, r.top()), vec2(dx - 2., 36.)),
+                    3.,
+                    color,
+                );
+            }
+            ui.horizontal(|ui| {
+                sub(ui, "Older");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| sub(ui, "Now"));
+            });
+            for k in KINDS {
+                let count = self.timeline.count(k);
+                ui.horizontal(|ui| {
+                    let (dot, _) = ui.allocate_exact_size(vec2(10., 14.), Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 4., tint(k));
+                    ui.label(k.title());
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.strong(count.to_string());
+                        let (r, _) = ui.allocate_exact_size(vec2(156., 7.), Sense::hover());
+                        ui.painter().rect_filled(r, 4., BORDER);
+                        if count > 0 {
+                            ui.painter().rect_filled(
+                                Rect::from_min_size(
+                                    r.min,
+                                    vec2(r.width() * count as f32 / n as f32, 7.),
+                                ),
+                                4.,
+                                tint(k),
+                            );
+                        }
+                    });
+                });
+            }
+        });
+        card(ui, |ui| {
+            ui.strong("How to read these results");
+            sub(ui,"Each round checks your router, Cloudflare and Google. A local probe error takes precedence, then a router timeout. ICMP timeouts alone cannot prove a game packet was lost or identify an ISP fault.");
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Network health").clicked() {
+                    self.page = 1;
+                }
+                if ui.button("Reset timeline").clicked() {
+                    self.timeline = Timeline::default();
+                }
+            });
+        });
+    }
+}
+impl Drop for App {
+    fn drop(&mut self) {
+        if self.journal.current.is_some() {
+            self.journal.flush();
+        }
+    }
+}
+fn tint(p: Pattern) -> Color32 {
+    match p {
+        Pattern::Clear => MINT,
+        Pattern::Single => GOLD,
+        Pattern::Both => Color32::from_rgb(255, 128, 150),
+        Pattern::Router => IRIS,
+        Pattern::Local => MUTED,
+    }
+}
+trait HudView {
+    fn scale(&self) -> f32;
+    fn paint(&self, ui: &mut Ui, line: &str, stats: &str);
+}
+impl HudView for Hud {
+    fn scale(&self) -> f32 {
+        [0.86, 1., 1.18][self.size]
+    }
+    fn paint(&self, ui: &mut Ui, line: &str, stats: &str) {
+        ui.label(
+            RichText::new(line)
+                .size(15. * self.scale())
+                .color([MINT, IRIS, GOLD][self.color]),
+        );
+        if self.hardware {
+            ui.label(RichText::new(stats).size(14. * self.scale()).color(MUTED));
+        }
     }
 }

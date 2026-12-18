@@ -9,8 +9,9 @@ The distribution hold in [SECURITY.md](../SECURITY.md) remains in effect. The Ru
 | Dashboard | Collapsible sidebar, three scores, latency, traffic and transfer status |
 | Network health | Concurrent Windows ICMP probes of the router, Cloudflare and Google, recent 60 samples, five minutes and session counts |
 | Gaming & files | LDPlayer defaults, editable process list, Auto, Gaming and Normal, one managed HTTPS transfer with pause, resume and cancellation |
-| History | Up to 200 recent events in memory |
-| Settings | Save router, timeout, adapter, target, sidebar state, game list, mode, cap and profiles |
+| History | Up to 200 recent events in memory and optional local game summaries |
+| Diagnostics | Latest 60 aligned rounds with timeout patterns and suggested checks |
+| Settings | Customize the overlay. Save router, timeout, adapter, target, sidebar state, game list, mode, cap and profiles |
 | Performance | CPU, RAM, busiest Windows 3D engine and optional frame rate with 60 samples per graph |
 
 The initial router is 192.168.110.1. All interfaces may count VPN traffic twice. Select a specific interface if needed. Probe errors are separate from timeouts. Jitter compares adjacent successful replies. Scores use the previous loss, delay and jitter formula after ten valid probes. They are estimates of ICMP quality.
@@ -23,7 +24,7 @@ No automatic migration, browser host, autorun or self-update in this alpha. Prio
 
 Use a Windows development environment with Rust and MSVC. CI runs cargo fmt --check, cargo test --locked and cargo check --locked --bin nyor. The layout fixture uses synthetic data and no live network workers. Cross-platform logic can also be checked with cargo test --locked --lib. Windows desktop interaction, actual network latency, file transfer throughput and Defender clearance remain separate checks before release.
 
-### Alpha 2 controls
+### Controls
 
 Use **Gaming & files** to add up to 32 process-specific limits. Auto chooses the first matching profile before the general process list. Manual Gaming uses the general limit. Normal removes pacing. Only NYOR transfers can be paced.
 
@@ -34,3 +35,25 @@ Choose **Save settings & profiles** after editing. The local file is `%LOCALAPPD
 Drop a local, single-game PresentMon CSV onto **Performance** for FPS. The parser expects simple comma-separated fields and a numeric FrameTime or MsBetweenPresents column in milliseconds. It reads up to 120 completed rows from the last 64 KiB and stops displaying the value after five seconds without file writes. It does not start a capture. Missing counters show a dash.
 
 The [synthetic benchmark](examples/sample_bench.rs) times the three-target statistics calculations only. It excludes ICMP, Windows counters, graphics and process enumeration. The Windows CI tests use simulated data and do not establish runtime performance or security clearance.
+
+### Alpha 3 · Diagnostics and gaming history
+
+![Diagnostics view with simulated probes](diagnostics.png)
+
+**Diagnostics** compares the three probes from each monitoring round. The page highlights the most recent exception in the last 60 rounds, even if the latest sample is clear. The timeline starts fresh after applying a gateway change or adjusting the timeout. Each round has one category, in order of precedence.
+
+1. A probe error occurred.
+2. The router timed out.
+3. Both public destinations timed out while the router replied.
+4. One public destination timed out while the router replied.
+5. All destinations replied.
+
+These checks share the existing monitoring traffic. Three long-lived workers replace per-round thread creation. A missed ICMP reply cannot establish in-game packet loss.
+
+**Settings** offers four overlay positions, three sizes, three accent colors, optional jitter and hardware lines, and automatic visibility when a matching game starts or stops. Use Save settings & profiles for the next launch. Alpha 2 preferences load with defaults for the new fields.
+
+**History → Game sessions** is opt-in. Enabling recording starts with the next detected game sample. Save the choice to persist it. The newest 100 summaries are stored in `%LOCALAPPDATA%\NYOR-Rust\sessions.json`. They include process name, time, duration, Cloudflare counts and latency, and simultaneous public timeouts while the router replied. The selected HUD target does not change this baseline. Summaries are written on transitions, about once a minute during play and on normal exit. Clearing history deletes these summaries. Disable recording first to prevent a running game from starting a new entry. Network events remain in memory.
+
+### Browser integration review
+
+The legacy companion requests downloads, native messaging, local storage and alarms. It reports a browser label and counters. The Rust app registers no messaging host and exposes no browser command channel. The companion now reconciles download ownership after disconnection during an in-flight pause and ignores stale replies. The mock test covers this race and preserves a download already paused by the user. A browser crash between pause and ownership storage could still leave a download paused. Native host authentication, crash recovery and real Brave and Chrome tests remain open. Keep integration disabled.

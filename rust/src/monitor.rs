@@ -77,6 +77,19 @@ pub fn start(settings: Arc<Mutex<Config>>, start: Instant) -> Receiver<Round> {
         let mut prev = Instant::now();
         let mut gpu = crate::gpu::Gpu::open();
         system.refresh_cpu_usage();
+        // A bounded channel per destination keeps at most one request in flight.
+        let workers = [0, 1, 2].map(|_| {
+            let (send, requests) = sync_channel::<(Ipv4Addr, u32)>(1);
+            let (responses, recv) = sync_channel(1);
+            thread::spawn(move || {
+                while let Ok((ip, timeout)) = requests.recv() {
+                    if responses.send(ping(ip, timeout)).is_err() {
+                        break;
+                    }
+                }
+            });
+            (send, recv)
+        });
         let mut first = true;
         loop {
             let tick = Instant::now();
@@ -86,10 +99,10 @@ pub fn start(settings: Arc<Mutex<Config>>, start: Instant) -> Receiver<Round> {
                 Ipv4Addr::new(1, 1, 1, 1),
                 Ipv4Addr::new(8, 8, 8, 8),
             ];
-            let probes = thread::scope(|s| {
-                ips.map(|ip| s.spawn(move || ping(ip, cfg.timeout)))
-                    .map(|t| t.join().unwrap_or(Probe::Error))
-            });
+            for ((send, _), ip) in workers.iter().zip(ips) {
+                let _ = send.send((ip, cfg.timeout));
+            }
+            let probes = std::array::from_fn(|i| workers[i].1.recv().unwrap_or(Probe::Error));
             system.refresh_processes_specifics(
                 ProcessesToUpdate::All,
                 true,
@@ -98,14 +111,14 @@ pub fn start(settings: Arc<Mutex<Config>>, start: Instant) -> Receiver<Round> {
             let running = system
                 .processes()
                 .values()
-                .map(|p| p.name().to_string_lossy().into_owned())
+                .map(|p| p.name().to_string_lossy())
                 .collect::<Vec<_>>();
             let game = cfg
                 .profiles
                 .iter()
                 .find_map(|p| running.iter().find(|n| matches_game(&p.process, n)))
                 .or_else(|| running.iter().find(|n| matches_game(&cfg.games, n)))
-                .cloned();
+                .map(|n| n.to_string());
             system.refresh_cpu_usage();
             system.refresh_memory();
             let metrics = [

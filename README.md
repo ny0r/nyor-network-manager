@@ -6,14 +6,18 @@ The 1.7.0 ZIP and standalone executable have been withdrawn from the current bra
 
 1.7.1 is a source-only investigation. There is no approved executable. Checksums and successful builds do not establish safety.
 
-## Network overview
+## Rust migration · 1.8.0-alpha.13
+
+The [Windows Rust preview](rust/) is a separate implementation. It keeps the security hold and leaves the original C# source intact. No EXE or ZIP is published. See [feature coverage and testing](rust/README.md).
+
+![Rust Alpha 13 dashboard with simulated readings](rust/dashboard-iris.png)
+
+[Light theme preview](rust/dashboard-light.png) · Both previews use simulated readings rendered offline.
+
+## Legacy C# network overview
 
 The dashboard combines a collapsible icon sidebar, gateway and session details, three connection scores, latency and traffic charts, and app download rates. Select a panel to inspect the relevant workspace. The Health view retains the detailed target history.
 
 ![NYOR dashboard design with sample data](preview.png)
 
 This preview uses the dashboard renderer with simulated measurements and a representative window frame. Browser rates are illustrative. The review source disables the native browser connection, update installation and sign-in registration. See the [audit and release criteria](SECURITY.md).
-
-## Rust migration · 1.8.0-alpha.13
-
-The [Windows Rust preview](rust/) is a separate implementation. It keeps the security hold and leaves the original C# source intact. No EXE or ZIP is published. See [feature coverage and testing](rust/README.md).

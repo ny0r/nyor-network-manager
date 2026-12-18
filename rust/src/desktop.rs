@@ -1641,6 +1641,7 @@ impl App {
                 remember: self.remember,
                 adaptive: self.adaptive,
                 hud: self.hud,
+                ..Prefs::default()
             };
             drop(cfg);
             self.notice = match self.path.as_ref().map(|p| settings.save(p)) {
@@ -2289,7 +2290,7 @@ impl App {
                 ("Size limit", "2 GiB per file"),
                 ("Automatic launch", "Off"),
                 ("Browser connection", "Disabled"),
-                ("Self-update", "Disabled"),
+                ("Self-update", nyor::update::engine_status()),
             ] {
                 ui.horizontal(|ui| {
                     sub(ui, name);

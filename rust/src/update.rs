@@ -38,6 +38,8 @@ pub enum UpdateError {
         actual: u64,
     },
     HashMismatch,
+    NoTrustedKeys,
+    BadSignature,
     Io(String),
 }
 impl fmt::Display for UpdateError {
@@ -59,6 +61,8 @@ impl fmt::Display for UpdateError {
                 write!(f, "Downloaded {actual} bytes, expected {expected}")
             }
             HashMismatch => write!(f, "Downloaded file does not match its checksum"),
+            NoTrustedKeys => write!(f, "No release signing key is configured"),
+            BadSignature => write!(f, "Release signature is not valid"),
             Io(e) => write!(f, "File error · {e}"),
         }
     }
@@ -161,11 +165,11 @@ pub enum Check {
     Available(Release),
 }
 
-fn hex32(s: &str) -> Option<[u8; 32]> {
-    if s.len() != 64 {
+fn hex_array<const N: usize>(s: &str) -> Option<[u8; N]> {
+    if s.len() != N * 2 {
         return None;
     }
-    let mut out = [0u8; 32];
+    let mut out = [0u8; N];
     for (i, b) in out.iter_mut().enumerate() {
         let pair = s.get(i * 2..i * 2 + 2)?;
         if !pair
@@ -177,6 +181,9 @@ fn hex32(s: &str) -> Option<[u8; 32]> {
         *b = u8::from_str_radix(pair, 16).ok()?;
     }
     Some(out)
+}
+fn hex32(s: &str) -> Option<[u8; 32]> {
+    hex_array(s)
 }
 
 /// Validate a download link. Direct HTTPS, no credentials, no query or fragment,
@@ -207,7 +214,7 @@ pub fn check_url(url: &str, allowed_hosts: &[&str]) -> Result<(), UpdateError> {
 }
 
 /// Parse and validate release metadata. `current` is this build's version.
-pub fn parse_manifest(
+fn parse_manifest(
     bytes: &[u8],
     current: &str,
     allowed_hosts: &[&str],
@@ -247,6 +254,59 @@ pub fn parse_manifest(
         size: raw.size,
         sha256,
     }))
+}
+
+/// Ed25519 release keys trusted by this build. Empty until the publisher
+/// generates an offline key and commits only its public half here. While empty,
+/// every release is rejected, so the engine cannot be used by accident.
+pub const TRUSTED_KEYS: &[[u8; 32]] = &[];
+const SIGNING_CONTEXT: &[u8] = b"NYOR-release-v1\n";
+
+/// Check a detached lowercase-hex Ed25519 signature over the exact manifest
+/// bytes. Any one trusted key may match, which allows key rotation.
+pub fn verify_signature(
+    manifest: &[u8],
+    signature_hex: &str,
+    keys: &[[u8; 32]],
+) -> Result<(), UpdateError> {
+    use ed25519_dalek::{Signature, VerifyingKey};
+    if keys.is_empty() {
+        return Err(UpdateError::NoTrustedKeys);
+    }
+    let sig: [u8; 64] = hex_array(signature_hex.trim()).ok_or(UpdateError::BadSignature)?;
+    let sig = Signature::from_bytes(&sig);
+    let mut message = Vec::with_capacity(SIGNING_CONTEXT.len() + manifest.len());
+    message.extend_from_slice(SIGNING_CONTEXT);
+    message.extend_from_slice(manifest);
+    let ok = keys.iter().any(|k| {
+        VerifyingKey::from_bytes(k).is_ok_and(|key| key.verify_strict(&message, &sig).is_ok())
+    });
+    if ok {
+        Ok(())
+    } else {
+        Err(UpdateError::BadSignature)
+    }
+}
+
+/// The only public way to read release metadata. The signature is checked
+/// before the manifest is parsed, so unsigned or altered metadata is never used.
+/// The publisher's unsigned `SUSPENDED` hold marker is the one exception, and it
+/// can only stop an update.
+pub fn check_signed(
+    manifest: &[u8],
+    signature_hex: &str,
+    current: &str,
+    allowed_hosts: &[&str],
+    keys: &[[u8; 32]],
+) -> Result<Check, UpdateError> {
+    if manifest.starts_with(b"SUSPENDED") {
+        return Err(UpdateError::Suspended);
+    }
+    if manifest.len() > MANIFEST_MAX_BYTES {
+        return Err(UpdateError::ManifestTooLarge);
+    }
+    verify_signature(manifest, signature_hex, keys)?;
+    parse_manifest(manifest, current, allowed_hosts)
 }
 
 trait Label {
@@ -347,6 +407,92 @@ pub enum Event {
     Verified,
     Error(UpdateError),
     Dismiss,
+}
+
+/// Text and button states for the Updates panel. Kept out of the window code so
+/// the rules can be tested without a display.
+#[derive(Debug, PartialEq)]
+pub struct View {
+    pub headline: String,
+    pub detail: String,
+    pub can_check: bool,
+    pub can_download: bool,
+    pub can_install: bool,
+}
+pub fn view(state: &State, keys_configured: bool) -> View {
+    let (headline, detail, check, download, install) = match state {
+        State::Idle if !keys_configured => (
+            "Updates unavailable".to_owned(),
+            "No release signing key is configured in this build.".to_owned(),
+            false,
+            false,
+            false,
+        ),
+        State::Idle => (
+            "Up to date".into(),
+            "No check in progress.".into(),
+            true,
+            false,
+            false,
+        ),
+        State::Checking => (
+            "Checking".into(),
+            "Reading signed release information.".into(),
+            false,
+            false,
+            false,
+        ),
+        State::Available(r) => (
+            format!("Version {} available", r.version),
+            "Signature verified. Download when ready.".into(),
+            false,
+            true,
+            false,
+        ),
+        State::Downloading => (
+            "Downloading".into(),
+            "Nothing is installed yet.".into(),
+            false,
+            false,
+            false,
+        ),
+        State::Verifying => (
+            "Verifying".into(),
+            "Checking size and checksum.".into(),
+            false,
+            false,
+            false,
+        ),
+        State::Staged => (
+            "Ready to install".into(),
+            "Verified. Your current version is kept for rollback.".into(),
+            false,
+            false,
+            keys_configured,
+        ),
+        State::Failed(why) => (
+            "Update stopped".into(),
+            format!("{why}. Nothing was changed."),
+            keys_configured,
+            false,
+            false,
+        ),
+    };
+    View {
+        headline,
+        detail,
+        can_check: check,
+        can_download: download,
+        can_install: install,
+    }
+}
+/// One-line status for the Security panel.
+pub fn engine_status() -> &'static str {
+    if TRUSTED_KEYS.is_empty() {
+        "Disabled · no signing key"
+    } else {
+        "Signed releases only"
+    }
 }
 
 #[cfg(test)]
@@ -536,5 +682,32 @@ mod tests {
         assert!(matches!(failed, State::Failed(_)));
         assert_eq!(failed.next(Event::Begin), State::Checking);
         assert_eq!(State::Staged.next(Event::Begin), State::Staged);
+    }
+    #[test]
+    fn panel_never_offers_install_without_a_key_or_verified_file() {
+        let r = Release {
+            version: "1.9.0".into(),
+            url: GOOD.into(),
+            size: 1,
+            sha256: [0; 32],
+        };
+        for keys in [false, true] {
+            for st in [
+                State::Idle,
+                State::Checking,
+                State::Available(r.clone()),
+                State::Downloading,
+                State::Verifying,
+                State::Failed("x".into()),
+            ] {
+                assert!(!view(&st, keys).can_install);
+            }
+        }
+        assert!(!view(&State::Staged, false).can_install);
+        assert!(view(&State::Staged, true).can_install);
+        assert!(!view(&State::Idle, false).can_check);
+        assert!(view(&State::Failed("Download stopped".into()), true)
+            .detail
+            .contains("Nothing was changed"));
     }
 }

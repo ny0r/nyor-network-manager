@@ -73,6 +73,13 @@ jobs:
           sparse-checkout: rust
       - name: Check Rust formatting
         run: cargo fmt --check
+      - name: Check update engine stays inert
+        shell: pwsh
+        run: |
+          $bad = Select-String -Path src/update.rs,src/rollback.rs -Pattern 'std::process','Command::new','reqwest','TcpStream','ShellExecute' |
+            Where-Object { $_.Line -notmatch '^\s*//' }
+          if ($bad) { $bad | ForEach-Object { Write-Host $_ }; throw 'Update engine must not launch programs or use the network' }
+          if (Select-String -Path src/desktop.rs,src/main.rs,src/tray.rs -Pattern 'rollback::|update::(check_signed|verify_file)') { throw 'Update engine must not be wired into the app while the hold is active' }
       - name: Check Windows font stack
         shell: pwsh
         run: |

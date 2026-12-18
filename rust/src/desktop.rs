@@ -1641,6 +1641,7 @@ impl App {
                 remember: self.remember,
                 adaptive: self.adaptive,
                 hud: self.hud,
+                ..Prefs::default()
             };
             drop(cfg);
             self.notice = match self.path.as_ref().map(|p| settings.save(p)) {
@@ -2289,7 +2290,7 @@ impl App {
                 ("Size limit", "2 GiB per file"),
                 ("Automatic launch", "Off"),
                 ("Browser connection", "Disabled"),
-                ("Self-update", "Disabled"),
+                ("Self-update", nyor::update::engine_status()),
             ] {
                 ui.horizontal(|ui| {
                     sub(ui, name);
@@ -2300,6 +2301,24 @@ impl App {
             }
             ui.separator();
             sub(ui,"Format checks can catch mismatched files. They cannot guarantee that a download is safe.");
+        });
+        card(ui, |ui| {
+            let v = nyor::update::view(
+                &nyor::update::State::Idle,
+                !nyor::update::TRUSTED_KEYS.is_empty(),
+            );
+            ui.strong("Updates");
+            big(ui, &v.headline, GOLD);
+            sub(ui, &v.detail);
+            ui.horizontal(|ui| {
+                ui.add_enabled(false, Button::new("Check for updates"));
+                ui.add_enabled(false, Button::new("Download"));
+                ui.add_enabled(false, Button::new("Install"));
+            });
+            sub(
+                ui,
+                "Preview only. Updates stay off while the release hold is active.",
+            );
         });
         card(ui, |ui| {
             ui.strong("Local data");

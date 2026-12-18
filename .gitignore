@@ -5,3 +5,6 @@
 bin/
 obj/
 /rust/target/
+
+# Offline release signing seeds must never be committed
+*.seed

@@ -64,8 +64,10 @@ fn preserve_backup() {
 fn themes_and_older_settings() {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path().join("theme.json");
-    let mut s = Prefs::default();
-    s.accent = Some([30, 155, 122]);
+    let mut s = Prefs {
+        accent: Some([30, 155, 122]),
+        ..Prefs::default()
+    };
     for theme in 0..5 {
         s.theme = theme;
         s.save(&p).unwrap();

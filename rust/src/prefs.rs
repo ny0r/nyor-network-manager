@@ -13,6 +13,10 @@ pub struct Profile {
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Prefs {
+    /// Settings format version. Files written before versioning have none and
+    /// load as version 1, then migrate forward in memory.
+    #[serde(default = "legacy_schema")]
+    pub schema: u32,
     #[serde(default)]
     pub layout: crate::dashboard::Layout,
     #[serde(default)]
@@ -35,9 +39,15 @@ pub struct Prefs {
     pub folded: bool,
     pub target: usize,
 }
+/// Current settings format. Bump it and add a step to `migrate` together.
+pub const SCHEMA: u32 = 2;
+fn legacy_schema() -> u32 {
+    1
+}
 impl Default for Prefs {
     fn default() -> Self {
         Self {
+            schema: SCHEMA,
             router: Ipv4Addr::new(192, 168, 110, 1),
             timeout: 850,
             games: "dnplayer, LDPlayer, Ld9BoxHeadless, LdVBoxHeadless".into(),
@@ -100,13 +110,34 @@ impl Prefs {
             ))
         }
     }
+    /// Bring an older settings file up to `SCHEMA`, one step at a time. Each
+    /// step only adds or reinterprets data and runs before validation, so a
+    /// migrated file must still pass `validate`. A newer file is refused rather
+    /// than guessed at, which protects settings after a rollback.
+    fn migrate(mut self) -> io::Result<Self> {
+        if self.schema > SCHEMA || self.schema == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Settings were written by a different version",
+            ));
+        }
+        while self.schema < SCHEMA {
+            match self.schema {
+                // 1 to 2 only introduces the version field. Every earlier field
+                // already defaults, so nothing needs rewriting.
+                1 => self.schema = 2,
+                _ => return Err(io::ErrorKind::InvalidData.into()),
+            }
+        }
+        Ok(self)
+    }
     pub fn load(path: &Path) -> io::Result<Self> {
         let mut data = Vec::new();
         fs::File::open(path)?.take(65537).read_to_end(&mut data)?;
         if data.len() > 65536 {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        let p: Self = serde_json::from_slice(&data)?;
+        let p: Self = serde_json::from_slice::<Self>(&data)?.migrate()?;
         p.validate()?;
         Ok(p)
     }
@@ -168,6 +199,25 @@ mod tests {
         assert!(s.validate().is_err());
         assert!(!valid_name("a,b"));
     }
+}
+
+#[test]
+fn schema_migration_and_future_files() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("s.json");
+    let mut v = serde_json::to_value(Prefs::default()).unwrap();
+    v.as_object_mut().unwrap().remove("schema");
+    fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    assert_eq!(Prefs::load(&path).unwrap().schema, SCHEMA);
+    for bad in [0u64, SCHEMA as u64 + 1, 4_000_000_000] {
+        v["schema"] = bad.into();
+        fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+        assert!(Prefs::load(&path).is_err());
+    }
+    let p = Prefs::default();
+    p.save(&path).unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains(&format!("\"schema\": {SCHEMA}")));
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]

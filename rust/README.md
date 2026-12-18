@@ -21,7 +21,7 @@ The initial router is 192.168.110.1. All interfaces may count VPN traffic twice.
 
 Game detection checks local process names. The default 20 Mbps cap is a pacing target for a NYOR file only. No router settings, system traffic, other apps or browser transfers are changed. Pauses and cancellation take effect between reads. File extension restrictions do not verify content. Direct links only, HTTPS with platform certificate checks, no redirects or automatic opening. Downloads are capped at 2 GiB. A prefix check inspects up to 512 bytes before saving. The destination requires NTFS streams and hard links. Closing during a transfer can leave a partial file.
 
-No automatic migration, browser host, autorun or self-update in this alpha. Prior settings and history remain untouched. The root preview image is the C# design reference.
+No browser host, autorun or self-update in this alpha. Settings carry a format version and migrate forward in memory, and newer files are refused. Prior settings and history remain untouched. The root preview image is the C# design reference.
 
 ### Verification
 
@@ -152,3 +152,16 @@ Choose a target to see its ping history, jitter and recent loss. The three rings
 **Today** counts received and sent bytes on the monitored adapter from valid readings while NYOR runs. The day rolls over at midnight in the Philippines (UTC+8). Usage combines the selected interfaces over time. Virtual adapters can double-count traffic. Idle app time, missing readings and sleep gaps may make totals differ from provider billing. Totals are in memory by default. Optional local storage in usage.json keeps just the day and two byte totals, updated about once a minute and on normal exit. Clear daily totals removes the saved file and resets the current counters.
 
 **Gaming score** is an estimate out of 100. It combines 70% Cloudflare quality over the last 60 rounds with 30% average paired FPS relative to a 60 FPS target. FPS above 60 earns the same credit. Load a live single-game PresentMon CSV on Performance. At least ten paired samples and a valid network score are required. This estimate cannot measure the game server directly.
+
+### Update engine core (not active)
+
+`update`, `rollback` and the settings `schema` field are library code only. Nothing calls the engine, no network or launch code exists in it, and CI enforces both. Release metadata must carry a detached Ed25519 signature that verifies against `update::TRUSTED_KEYS`, which is empty until the publisher commits a public key. Downloads are checked for size and SHA-256, installs keep the previous file and a settings snapshot, and an unconfirmed update is undone at the next start. Authenticode verification with `Verify-Signer.ps1` and a Windows install path remain before any release, and the hold in SECURITY.md is unchanged.
+
+#### Release signing procedure
+
+1. On an offline machine run `openssl rand -hex 32 > nyor-release.seed`. Keep the seed offline and backed up. It is ignored by Git and must never be committed.
+2. Run `cargo run --example release_tool -- pubkey nyor-release.seed` and commit the printed 32 bytes to `update::TRUSTED_KEYS`. Remove the test that requires the list to be empty in the same change.
+3. For each release, publish `release.json` (schema 1) and sign it with `release_tool sign`. Publish the hex output as `release.json.sig`. Always run `release_tool check` against the published bytes before announcing.
+4. To rotate, add the new public key beside the old one, ship that build, then remove the old key in a later release.
+
+The signature covers the exact manifest bytes, so any later edit invalidates it. A signed manifest still requires the SHA-256 match and, before installation, the Authenticode check. None of this lifts the hold in SECURITY.md.

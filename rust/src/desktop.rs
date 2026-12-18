@@ -32,7 +32,7 @@ const PAGES: [&str; 5] = [
 fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     Frame::new()
         .fill(PANEL)
-        .stroke(Stroke::new(1., BORDER))
+        .stroke(Stroke::new(1_f32, BORDER))
         .corner_radius(10)
         .inner_margin(16)
         .show(ui, |ui| {
@@ -77,7 +77,7 @@ fn chart(ui: &mut Ui, title: &str, v: &[Option<f64>], unit: &str, c: Color32, ba
             p.hline(
                 r.x_range(),
                 r.top() + 4. + k as f32 * 32.,
-                Stroke::new(1., BORDER),
+                Stroke::new(1_f32, BORDER),
             );
         }
         let peak = v.iter().flatten().copied().fold(1., f64::max);
@@ -103,7 +103,7 @@ fn chart(ui: &mut Ui, title: &str, v: &[Option<f64>], unit: &str, c: Color32, ba
                         c.gamma_multiply(0.1),
                         Stroke::NONE,
                     ));
-                    p.line_segment([pt, b], Stroke::new(1.7, c));
+                    p.line_segment([pt, b], Stroke::new(1.7_f32, c));
                 } else {
                     p.circle_filled(pt, 2., c);
                 }
@@ -122,7 +122,7 @@ fn chart(ui: &mut Ui, title: &str, v: &[Option<f64>], unit: &str, c: Color32, ba
 fn gauge(ui: &mut Ui, s: Option<u32>, c: Color32) {
     let (r, _) = ui.allocate_exact_size(vec2(46., 46.), Sense::hover());
     let p = ui.painter();
-    p.circle_stroke(r.center(), 20., Stroke::new(3., BORDER));
+    p.circle_stroke(r.center(), 20., Stroke::new(3_f32, BORDER));
     if let Some(n) = s {
         if n > 0 {
             p.add(Shape::line(
@@ -132,7 +132,7 @@ fn gauge(ui: &mut Ui, s: Option<u32>, c: Color32) {
                             + Vec2::angled((i as f32 / 100. - 0.25) * std::f32::consts::TAU) * 20.
                     })
                     .collect(),
-                Stroke::new(3., c),
+                Stroke::new(3_f32, c),
             ));
         }
     }

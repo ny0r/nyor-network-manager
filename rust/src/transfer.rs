@@ -14,10 +14,16 @@ use std::{
 pub struct Control {
     pub retries: AtomicU32,
     pub paused: AtomicBool,
+    pub latency_hold: AtomicBool,
     pub stop: AtomicBool,
     pub bytes: AtomicU64,
     pub size: AtomicU64,
     pub cap: AtomicU32,
+}
+impl Control {
+    fn held(&self) -> bool {
+        self.paused.load(Relaxed) || self.latency_hold.load(Relaxed)
+    }
 }
 pub struct Job {
     pub ctrl: Arc<Control>,
@@ -219,7 +225,7 @@ fn ready(c: &Control) -> Result<()> {
         if c.stop.load(Relaxed) {
             return Err("Cancelled".into());
         }
-        if !c.paused.load(Relaxed) {
+        if !c.held() {
             return Ok(());
         }
         thread::sleep(Duration::from_millis(40));
@@ -235,7 +241,7 @@ struct Pace {
 impl Pace {
     fn wait(&mut self, c: &Control, n: usize) -> Result<()> {
         loop {
-            if c.paused.load(Relaxed) {
+            if c.held() {
                 self.schedule = None;
             }
             ready(c)?;
@@ -252,7 +258,7 @@ impl Pace {
                 })
                 .map_or(now, |(_, t)| t);
             let deadline = base + nyor::cost(n, cap);
-            while c.cap.load(Relaxed) == cap && !c.paused.load(Relaxed) {
+            while c.cap.load(Relaxed) == cap && !c.held() {
                 if c.stop.load(Relaxed) {
                     return Err("Cancelled".into());
                 }
@@ -577,4 +583,24 @@ mod integration {
     fn changed_file_is_removed() {
         fixture(true)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn automatic_release_respects_manual_pause() {
+    let c = Arc::new(Control::default());
+    c.paused.store(true, Relaxed);
+    c.latency_hold.store(true, Relaxed);
+    let child = c.clone();
+    let (tx, rx) = channel();
+    let task = thread::spawn(move || tx.send(ready(&child).is_ok()).unwrap());
+    c.latency_hold.store(false, Relaxed);
+    assert!(c.held());
+    assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+    c.paused.store(false, Relaxed);
+    assert!(rx.recv_timeout(Duration::from_secs(3)).unwrap());
+    task.join().unwrap();
+    c.latency_hold.store(true, Relaxed);
+    c.stop.store(true, Relaxed);
+    assert!(ready(&c).is_err());
 }

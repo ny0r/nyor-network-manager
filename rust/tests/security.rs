@@ -210,3 +210,16 @@ fn alpha8_overlay_upgrade() {
     restored.hud.inset = 201;
     assert!(restored.save(&out).is_err());
 }
+
+#[test]
+fn adaptive_pacing_requires_opt_in_and_round_trips() {
+    let mut v = serde_json::to_value(Prefs::default()).unwrap();
+    v.as_object_mut().unwrap().remove("adaptive");
+    let mut settings: Prefs = serde_json::from_value(v).unwrap();
+    assert!(!settings.adaptive);
+    settings.adaptive = true;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    settings.save(&path).unwrap();
+    assert_eq!(Prefs::load(&path).unwrap(), settings);
+}

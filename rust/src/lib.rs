@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 pub mod frames;
+pub mod gaming;
 pub mod insights;
 pub mod policy;
 pub mod prefs;

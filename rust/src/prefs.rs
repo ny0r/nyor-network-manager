@@ -21,6 +21,8 @@ pub struct Prefs {
     pub hud: Hud,
     #[serde(default)]
     pub remember: bool,
+    #[serde(default)]
+    pub adaptive: bool,
     pub router: Ipv4Addr,
     pub timeout: u32,
     pub games: String,
@@ -47,6 +49,7 @@ impl Default for Prefs {
             accent: None,
             hud: Hud::default(),
             remember: false,
+            adaptive: false,
         }
     }
 }

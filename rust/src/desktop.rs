@@ -3,6 +3,7 @@ use crate::{
     transfer::Job,
 };
 use eframe::egui::*;
+use nyor::gaming::{Guard, Performance, Stage};
 use nyor::{
     insights::{now, Comparison, Detector, Journal, Pattern, Timeline, KINDS},
     prefs::Hud,
@@ -184,6 +185,9 @@ pub struct App {
     tray: Option<crate::tray::Tray>,
     overlay: bool,
     hud: Hud,
+    adaptive: bool,
+    guard: Guard,
+    pairs: Performance,
     detector: Detector,
     alert: Option<(u64, String)>,
     timeline: Timeline,
@@ -296,6 +300,9 @@ impl App {
             remember: pref.remember,
             confirm: false,
             show_log: false,
+            adaptive: pref.adaptive,
+            guard: Guard::default(),
+            pairs: Performance::default(),
             detector: Detector::default(),
             alert: None,
             timeline: Timeline::default(),
@@ -310,6 +317,9 @@ impl App {
         }
     }
     fn rate(&self) -> u32 {
+        self.guard.rate(self.base_rate())
+    }
+    fn base_rate(&self) -> u32 {
         let cap = if self.mode == Mode::Auto {
             game_cap(
                 &self.cfg.lock().unwrap().profiles,
@@ -366,6 +376,8 @@ impl App {
             }
             self.adapters = r.adapters;
             if self.game != r.game {
+                self.pairs = Performance::default();
+                self.guard = Guard::default();
                 if self.hud.auto {
                     self.overlay = r.game.is_some();
                 }
@@ -374,6 +386,14 @@ impl App {
                     "Game   /   {}",
                     self.game.as_deref().unwrap_or("Ended")
                 ));
+            }
+            self.pairs.add(r.metrics[3], r.probes[1]);
+            if self.adaptive && self.base_rate() > 0 {
+                let before = self.guard.stage;
+                self.guard.observe(r.at, r.probes, self.hud.spike_ms);
+                if before != self.guard.stage {
+                    self.event(format!("Adaptive pacing · {}", self.guard.stage.title()));
+                }
             }
             self.traffic.push_back(r.rates);
             if self.traffic.len() > 60 {
@@ -386,8 +406,13 @@ impl App {
                 }
             }
         }
+        if !self.adaptive || self.dead || self.base_rate() == 0 {
+            self.guard = Guard::default();
+        }
+        let held = self.guard.stage == Stage::Paused;
         if let Some(j) = &self.job {
             j.ctrl.cap.store(self.rate(), Relaxed);
+            j.ctrl.latency_hold.store(held, Relaxed);
             let result = match j.result.try_recv() {
                 Ok(msg) => Some(msg),
                 Err(TryRecvError::Disconnected) => Some("Worker stopped".into()),
@@ -400,7 +425,7 @@ impl App {
                 self.message = msg;
             }
         }
-        if self.job.is_none() {
+        if !held && self.job.is_none() {
             if let Some(link) = self.queue.take_next() {
                 self.job = Some(Job::start(link, self.rate()));
             }
@@ -596,6 +621,17 @@ impl App {
                 }
             });
             sub(ui, "In Auto, a matching game profile overrides the preset.");
+            if ui
+                .checkbox(&mut self.adaptive, "Adjust NYOR downloads when ping rises")
+                .changed()
+            {
+                self.guard = Guard::default();
+            }
+            if self.adaptive {
+                sub(ui,"Two high replies halve the cap. Three severe spikes or three dual timeouts pause downloads. Five stable replies restore each step.");
+                ui.colored_label(GOLD, self.guard.stage.title());
+                sub(ui,"Switch to Normal or turn this off to clear an automatic hold. Manual pauses stay in place.");
+            }
             sub(ui,"Auto applies the limit while a listed process runs. Normal removes it. Only NYOR transfers are affected.");
         });
         card(ui, |ui| {
@@ -621,6 +657,9 @@ impl App {
                 ui.colored_label(self.primary(), format!("Saving   {label}"));
             }
             if let Some(j) = &self.job {
+                if j.ctrl.latency_hold.load(Relaxed) {
+                    ui.colored_label(GOLD, "Waiting for stable ping");
+                }
                 progress(ui, j);
                 let tries = j.ctrl.retries.load(Relaxed);
                 if tries > 0 {
@@ -786,6 +825,7 @@ impl App {
                     self.timeline = Timeline::default();
                     self.comparison = Comparison::default();
                     self.detector = Detector::default();
+                    self.guard = Guard::default();
                     self.alert = None;
                 }
             });
@@ -800,6 +840,7 @@ impl App {
                 self.timeline = Timeline::default();
                 self.comparison = Comparison::default();
                 self.detector = Detector::default();
+                self.guard = Guard::default();
                 self.alert = None;
             }
             let old = cfg.adapter.clone();
@@ -817,8 +858,10 @@ impl App {
                 });
             if old != cfg.adapter {
                 self.traffic.clear();
+                self.pairs = Performance::default();
                 self.comparison = Comparison::default();
                 self.detector = Detector::default();
+                self.guard = Guard::default();
                 self.alert = None;
             }
         });
@@ -1060,7 +1103,9 @@ impl App {
                         let n = self.rate();
                         ui.colored_label(
                             accent,
-                            if n > 0 {
+                            if self.guard.stage == Stage::Paused {
+                                "GAMING   /   Auto-paused".into()
+                            } else if n > 0 {
                                 format!("GAMING    /    {n} Mbps")
                             } else {
                                 "NORMAL    /    No limit".into()
@@ -1108,10 +1153,52 @@ impl App {
 mod tests {
     use super::*;
     #[test]
+    fn adaptive_download_controls() {
+        let mut app = App::new(&Context::default());
+        app.adaptive = true;
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.rx = rx;
+        let cfg = app.cfg.lock().unwrap().clone();
+        let (_sender, result) = std::sync::mpsc::channel();
+        let ctrl = Arc::new(crate::transfer::Control::default());
+        app.job = Some(Job {
+            ctrl: ctrl.clone(),
+            result,
+        });
+        for at in 0..24 {
+            let ms = if (10..13).contains(&at) { 120 } else { 11 };
+            tx.send(Round {
+                cfg: cfg.clone(),
+                at,
+                metrics: [None, None, None, Some(60.)],
+                rates: None,
+                game: (at < 23).then(|| "dnplayer.exe".to_string()),
+                probes: [Probe::Reply(ms); 3],
+                adapters: vec![],
+            })
+            .unwrap();
+            app.update_data();
+            if at == 12 {
+                ctrl.paused.store(true, Relaxed);
+            }
+            assert_eq!(ctrl.latency_hold.load(Relaxed), (12..17).contains(&at));
+            assert_eq!(
+                ctrl.cap.load(Relaxed),
+                match at {
+                    11..=21 => 10,
+                    23 => 0,
+                    _ => 20,
+                }
+            );
+        }
+        assert!(ctrl.paused.load(Relaxed));
+    }
+    #[test]
     fn dashboard_layouts() {
         for size in [vec2(860., 600.), vec2(1150., 760.)] {
             let ctx = Context::default();
             let mut app = App::new(&ctx);
+            app.adaptive = true;
             app.hud.size = 2;
             app.hud.jitter = true;
             app.hud.traffic = true;
@@ -1162,6 +1249,7 @@ impl App {
                 theme: self.theme,
                 accent: self.accent,
                 remember: self.remember,
+                adaptive: self.adaptive,
                 hud: self.hud,
             };
             self.notice = match self.path.as_ref().map(|p| settings.save(p)) {
@@ -1172,6 +1260,62 @@ impl App {
         if !self.notice.is_empty() {
             sub(ui, &self.notice);
         }
+    }
+    fn gaming_summary(&self, ui: &mut Ui) {
+        let s = self.pairs.summary();
+        card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong("Gaming performance");
+                sub(ui, self.game.as_deref().unwrap_or("No matching game"));
+                if self.adaptive && self.base_rate() > 0 {
+                    ui.colored_label(GOLD, self.guard.stage.title());
+                    if self.guard.stage != Stage::Full {
+                        sub(ui, format!("Recovery  {} / 5", self.guard.stable));
+                    }
+                    if let Some(ms) = self.guard.baseline() {
+                        sub(ui, format!("Baseline  {ms} ms"));
+                    }
+                }
+            });
+            ui.columns(3, |cols| {
+                for (i, (name, value)) in [
+                    ("Mean FPS", (s.count > 0).then_some(s.fps)),
+                    ("Ping · ms", (s.count > 0).then_some(s.ping)),
+                    ("Pearson r", s.correlation),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    sub(&mut cols[i], name);
+                    let label = value.map_or_else(
+                        || "—".into(),
+                        |v| {
+                            if i == 2 {
+                                format!("{v:+.2}")
+                            } else {
+                                format!("{v:.1}")
+                            }
+                        },
+                    );
+                    big(&mut cols[i], label, self.primary());
+                }
+            });
+            sub(
+                ui,
+                format!(
+                    "{} paired readings in 60 rounds · PresentMon FPS and Cloudflare ping",
+                    s.count
+                ),
+            );
+            sub(
+                ui,
+                if s.correlation.is_some() {
+                    "Negative values mean FPS tends to drop as ping rises. This does not establish cause."
+                } else {
+                    "Requires 10 paired readings and variation in both measurements."
+                },
+            );
+        });
     }
     fn performance(&mut self, ui: &mut Ui) {
         card(ui, |ui| {
@@ -1203,6 +1347,7 @@ impl App {
                 self.overlay = !self.overlay
             }
         });
+        self.gaming_summary(ui);
         for row in 0..2 {
             ui.columns(2, |cols| {
                 for (i, col) in cols.iter_mut().enumerate() {
@@ -1233,6 +1378,7 @@ impl App {
                     && matches!(file.components().next(),Some(std::path::Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_)))
                 {
                     cfg.csv = Some(file);
+                    self.pairs = Performance::default();
                     for past in &mut self.history {
                         past[3] = None;
                     }
@@ -1243,6 +1389,7 @@ impl App {
                 ui.label(p.file_name().unwrap_or_default().to_string_lossy());
                 if ui.button("Disconnect CSV").clicked() {
                     cfg.csv = None;
+                    self.pairs = Performance::default();
                     for past in &mut self.history {
                         past[3] = None;
                     }
@@ -1297,7 +1444,9 @@ impl App {
                 |[down, up]| format!("↓ {down:.1}   ↑ {up:.1} Mbps"),
             );
             let rate = self.rate();
-            let cap = if rate == 0 {
+            let cap = if self.guard.stage == Stage::Paused {
+                "Auto-paused".to_owned()
+            } else if rate == 0 {
                 "No cap".to_owned()
             } else {
                 format!("{rate} Mbps")
@@ -1372,6 +1521,7 @@ impl App {
                 .changed()
             {
                 self.detector = Detector::default();
+                self.guard = Guard::default();
                 self.alert = None;
             }
             sub(ui,"Cloudflare · 2 high replies or 3 timeouts in a row. Alerts are at least 30 seconds apart.");
@@ -1592,6 +1742,7 @@ impl App {
             if ui.small_button("Restart comparison").clicked() {
                 self.comparison = Comparison::default();
                 self.detector = Detector::default();
+                self.guard = Guard::default();
                 self.alert = None;
             }
         });
@@ -1654,6 +1805,7 @@ impl App {
                     self.timeline = Timeline::default();
                     self.comparison = Comparison::default();
                     self.detector = Detector::default();
+                    self.guard = Guard::default();
                     self.alert = None;
                 }
             });

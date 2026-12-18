@@ -115,3 +115,14 @@ History keeps independent totals for each detected game if recording is enabled.
 - Alerts appear in the app and any visible overlay for eight seconds, with a 30-second cooldown during continuous monitoring. Dismiss an alert in the app. Settings lets you mute banners, adjust the threshold from 10 to 250 ms and move the overlay inward from the chosen corner. Events remain in memory even when muted. These probes do not establish game packet loss.
 - Enable recording in History to use **Copy report**. It writes a plain-text session summary including the process name to the clipboard on request. The app does not upload reports.
 - Gaming & files offers 5, 10, 20, 30, 50, 75 and 100 Mbps presets plus the custom slider. Auto still prefers a matching profile. Only NYOR transfers are paced. Save settings & profiles to retain changes.
+
+### Alpha 10 · Adaptive pacing and gaming performance
+
+In **Gaming & files**, enable **Adjust NYOR downloads when ping rises** and save your settings. The default is off, including on upgrades. Only the NYOR transfer and its waiting queue are affected while a gaming cap is active. The controller uses existing probes without extra network requests.
+
+- After ten replies, the reference is the upper median of up to 30 previous Cloudflare replies. Two consecutive replies above the reference by at least the configured spike threshold halve the cap, rounded up. Three consecutive replies at twice that threshold pause transfers. Three consecutive simultaneous public timeouts with a router reply also pause them. Filtered ICMP can trigger this even if web traffic works.
+- Five consecutive Cloudflare replies less than half the threshold above baseline resume at the reduced rate. Five more restore the configured cap. When a dual timeout occurred before baseline was available, successful Cloudflare replies count toward recovery. A pause takes effect between blocking reads. Manual pause and Hold next file are independent.
+- Normal mode, disabling adaptive pacing, ending a detected game or losing the monitor clears automatic holds. Changes to monitoring settings or resetting diagnostics can also reset the controller. If probes remain unavailable, turn off adaptive pacing to release its hold.
+- **Performance** shows the current pacing state, recovery progress and up to 60 rounds of local PresentMon FPS paired with Cloudflare ping. Pearson correlation needs ten valid pairs with variation in both. The comparison resets on game, adapter and capture changes. CSV readings may cover overlapping frames. The display measures association with public ICMP latency, not game-server delay or causation.
+
+The release hold continues. Automated tests simulate process changes and network conditions. Physical gaming hardware and signed release validation are still pending.

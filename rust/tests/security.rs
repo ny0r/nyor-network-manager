@@ -66,12 +66,12 @@ fn themes_and_older_settings() {
     let p = dir.path().join("theme.json");
     let mut s = Prefs::default();
     s.accent = Some([30, 155, 122]);
-    for theme in 0..4 {
+    for theme in 0..5 {
         s.theme = theme;
         s.save(&p).unwrap();
         assert_eq!(s, Prefs::load(&p).unwrap());
     }
-    s.theme = 4;
+    s.theme = 5;
     assert!(s.save(&p).is_err());
     let mut old = serde_json::to_value(&s).unwrap();
     old.as_object_mut().unwrap().remove("theme");
@@ -290,4 +290,21 @@ fn backup_uses_its_own_latency_and_can_recover() {
     }
     assert_eq!(g.source(), "Cloudflare");
     assert_eq!(g.baseline(), Some(12));
+}
+
+#[test]
+fn older_dashboard_defaults_and_custom_widget_roundtrip() {
+    let mut v = serde_json::to_value(Prefs::default()).unwrap();
+    v.as_object_mut().unwrap().remove("layout");
+    let mut p: Prefs = serde_json::from_value(v).unwrap();
+    assert!(!p.layout.remember_totals);
+    assert!(p.layout.widgets.iter().all(|v| *v));
+    p.layout.compact = true;
+    p.layout.motion = false;
+    p.layout.widgets = [false, true, true, false, true, false];
+    p.theme = 4;
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("settings.json");
+    p.save(&path).unwrap();
+    assert_eq!(p, Prefs::load(&path).unwrap());
 }

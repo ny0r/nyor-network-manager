@@ -65,6 +65,7 @@ pub struct Round {
     pub metrics: [Option<f64>; 4],
     pub cfg: Config,
     pub probes: [Probe; 3],
+    pub bytes: [u64; 2],
     pub rates: Option<[f64; 2]>,
     pub game: Option<String>,
     pub adapters: Vec<String>,
@@ -155,23 +156,24 @@ pub fn start(settings: Arc<Mutex<Config>>, start: Instant) -> Receiver<Round> {
             prev = Instant::now();
             let mut adapters: Vec<_> = nets.iter().map(|(name, _)| name.clone()).collect();
             adapters.sort();
-            let mut sum = [0., 0.];
+            let mut sum = [0u64; 2];
             let mut found = false;
             for (name, n) in &nets {
                 if cfg.adapter.is_empty() || *name == cfg.adapter {
                     found = true;
-                    sum[0] += n.received() as f64;
-                    sum[1] += n.transmitted() as f64;
+                    sum[0] = sum[0].saturating_add(n.received());
+                    sum[1] = sum[1].saturating_add(n.transmitted());
                 }
             }
             let rates = (found && dt > 0.25 && dt <= nyor::recovery::MAX_AGE as f64)
-                .then(|| sum.map(|v| v * 8. / dt / 1e6));
+                .then(|| sum.map(|v| v as f64 * 8. / dt / 1e6));
             if tx
                 .send(Round {
                     metrics,
                     cfg,
                     at: start.elapsed().as_secs(),
                     probes,
+                    bytes: sum,
                     rates,
                     adapters,
                     game,

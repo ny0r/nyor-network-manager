@@ -41,10 +41,24 @@ const PAGES: [&str; 8] = [
     "Diagnostics",
     "Security",
 ];
+fn ink(ui: &Ui, c: Color32) -> Color32 {
+    if ui.visuals().dark_mode {
+        return c;
+    }
+    match c {
+        Color32::WHITE => Color32::from_rgb(28, 27, 52),
+        MUTED => Color32::from_rgb(80, 83, 109),
+        MINT => Color32::from_rgb(0, 107, 93),
+        IRIS => Color32::from_rgb(85, 57, 178),
+        GOLD => Color32::from_rgb(145, 78, 0),
+        BORDER => Color32::from_rgb(217, 220, 235),
+        _ => c,
+    }
+}
 fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     Frame::new()
         .fill(ui.visuals().panel_fill)
-        .stroke(Stroke::new(1_f32, BORDER))
+        .stroke(Stroke::new(1_f32, ink(ui, BORDER)))
         .corner_radius(10)
         .inner_margin(16)
         .show(ui, |ui| {
@@ -53,10 +67,10 @@ fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
         });
 }
 fn sub(ui: &mut Ui, t: impl Into<String>) {
-    ui.label(RichText::new(t).color(MUTED).size(13.));
+    ui.label(RichText::new(t).color(ink(ui, MUTED)).size(13.));
 }
 fn big(ui: &mut Ui, t: impl Into<String>, c: Color32) {
-    ui.label(RichText::new(t).size(23.).strong().color(c));
+    ui.label(RichText::new(t).size(23.).strong().color(ink(ui, c)));
 }
 fn ms(p: Option<Probe>) -> String {
     match p {
@@ -69,7 +83,17 @@ fn ms(p: Option<Probe>) -> String {
 fn pct(v: Option<f64>) -> String {
     v.map_or_else(|| "—".into(), |n| format!("{n:.1}%"))
 }
-fn chart(ui: &mut Ui, title: &str, v: &[Option<f64>], unit: &str, c: Color32, bars: bool) {
+fn chart(
+    ui: &mut Ui,
+    title: &str,
+    v: &[Option<f64>],
+    unit: &str,
+    c: Color32,
+    bars: bool,
+    compact: bool,
+    motion: bool,
+) {
+    let c = ink(ui, c);
     card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.strong(title);
@@ -83,13 +107,16 @@ fn chart(ui: &mut Ui, title: &str, v: &[Option<f64>], unit: &str, c: Color32, ba
                 );
             });
         });
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 105.), Sense::hover());
+        let (r, response) = ui.allocate_exact_size(
+            vec2(ui.available_width(), if compact { 54. } else { 105. }),
+            Sense::hover(),
+        );
         let p = ui.painter_at(r);
         for k in 0..4 {
             p.hline(
                 r.x_range(),
-                r.top() + 4. + k as f32 * 32.,
-                Stroke::new(1_f32, BORDER),
+                r.top() + 4. + k as f32 * (r.height() - 9.) / 3.,
+                Stroke::new(1_f32, ink(ui, BORDER)),
             );
         }
         let peak = v.iter().flatten().copied().fold(1., f64::max);
@@ -99,7 +126,17 @@ fn chart(ui: &mut Ui, title: &str, v: &[Option<f64>], unit: &str, c: Color32, ba
         for (i, n) in v.iter().rev().take(60).enumerate() {
             let x = r.right() - 3. - i as f32 * step;
             if let Some(y) = n {
-                let pt = pos2(x, base - 91. * (y / peak) as f32);
+                let ratio = (y / peak) as f32;
+                let level = if motion {
+                    ui.ctx()
+                        .animate_value_with_time(response.id.with((title, i)), ratio, 0.18)
+                } else {
+                    ratio
+                };
+                let pt = pos2(x, base - (r.height() - 14.) * level);
+                if i == 0 {
+                    p.circle_filled(pt, 3., c);
+                }
                 if bars {
                     p.rect_filled(
                         Rect::from_min_max(
@@ -125,16 +162,28 @@ fn chart(ui: &mut Ui, title: &str, v: &[Option<f64>], unit: &str, c: Color32, ba
                 p.circle_filled(pos2(x, base), 2., GOLD);
             }
         }
-        sub(
-            ui,
-            format!("Recent samples    /    {} of 60", v.len().min(60)),
-        );
+        if let Some(pos) = response.hover_pos() {
+            let i = ((r.right() - 3. - pos.x) / step).round().clamp(0., 59.) as usize;
+            if i < v.len() {
+                let x = r.right() - 3. - i as f32 * step;
+                p.vline(x, r.y_range(), Stroke::new(1., c));
+                let value = v[v.len() - 1 - i]
+                    .map_or_else(|| "No reading".to_string(), |n| format!("{n:.2} {unit}"));
+                response.on_hover_text(format!("{i} rounds ago   ·   {value}"));
+            }
+        }
+        if !compact {
+            sub(
+                ui,
+                format!("{} of 60 rounds    ·    Hover to inspect", v.len().min(60)),
+            );
+        }
     })
 }
 fn gauge(ui: &mut Ui, s: Option<u32>, c: Color32) {
     let (r, _) = ui.allocate_exact_size(vec2(46., 46.), Sense::hover());
     let p = ui.painter();
-    p.circle_stroke(r.center(), 20., Stroke::new(3_f32, BORDER));
+    p.circle_stroke(r.center(), 20., Stroke::new(3_f32, ink(ui, BORDER)));
     if let Some(n) = s {
         if n > 0 {
             p.add(Shape::line(
@@ -153,10 +202,14 @@ fn gauge(ui: &mut Ui, s: Option<u32>, c: Color32) {
         Align2::CENTER_CENTER,
         s.map_or("—".into(), |v| v.to_string()),
         FontId::proportional(14.),
-        Color32::WHITE,
+        ink(ui, Color32::WHITE),
     );
 }
 pub struct App {
+    layout: nyor::dashboard::Layout,
+    usage: nyor::dashboard::Usage,
+    usage_error: bool,
+    checkpoint: u64,
     logo: TextureHandle,
     cfg: Arc<Mutex<Config>>,
     rx: Receiver<Round>,
@@ -244,6 +297,14 @@ impl App {
         } else {
             Prefs::default()
         };
+        let mut usage_error = false;
+        let mut usage = nyor::dashboard::Usage::default();
+        if let Some(p) = path.as_ref().filter(|_| pref.layout.remember_totals) {
+            match nyor::dashboard::Usage::load(&p.with_file_name("usage.json"), now()) {
+                Ok(saved) => usage = saved,
+                Err(_) => usage_error = true,
+            }
+        }
         let router = pref.router;
         let cfg = Arc::new(Mutex::new(Config {
             router,
@@ -265,6 +326,10 @@ impl App {
             TextureOptions::LINEAR,
         );
         Self {
+            layout: pref.layout,
+            usage,
+            usage_error,
+            checkpoint: 0,
             logo,
             rx: if offline {
                 std::sync::mpsc::channel().1
@@ -391,6 +456,7 @@ impl App {
         self.process_rounds(self.start.elapsed().as_secs());
     }
     fn process_rounds(&mut self, now: u64) {
+        self.usage.add(nyor::insights::now(), [0, 0]);
         if self.watch.stale(now) {
             self.invalidate();
         }
@@ -447,6 +513,13 @@ impl App {
             } else {
                 r.rates
             };
+            if rates.is_some() {
+                self.usage.add(nyor::insights::now(), r.bytes);
+            }
+            if r.at.saturating_sub(self.checkpoint) >= 60 {
+                self.checkpoint = r.at;
+                self.save_usage();
+            }
             self.timeline.add(r.probes);
             if let Some(message) = self.detector.observe(r.at, r.probes[1], self.hud.spike_ms) {
                 self.event(message.clone());
@@ -525,74 +598,37 @@ impl App {
             }
         }
     }
+    fn save_usage(&mut self) {
+        if self.layout.remember_totals && !self.usage_error {
+            if let Some(path) = &self.path {
+                self.usage.add(now(), [0, 0]);
+                self.usage_error = self.usage.save(&path.with_file_name("usage.json")).is_err();
+            }
+        }
+    }
     fn dashboard(&mut self, ui: &mut Ui) {
         let cfg = self.cfg.lock().unwrap().clone();
-        let h = &self.health[self.target];
-        let s = h.stats(60);
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                vec2(ui.available_width() * 0.31, 210.),
-                Layout::top_down(Align::Min),
-                |ui| {
-                    card(ui, |ui| {
-                        ui.strong("Local gateway");
-                        ui.separator();
-                        big(ui, cfg.router.to_string(), Color32::WHITE);
-                        sub(ui, "Router IPv4");
-                        ui.add_space(13.);
-                        let t = self.start.elapsed().as_secs();
-                        sub(
-                            ui,
-                            format!(
-                                "Session    {:02}:{:02}:{:02}",
-                                t / 3600,
-                                t / 60 % 60,
-                                t % 60
-                            ),
-                        );
-                        if ui.link("Network settings").clicked() {
-                            self.page = 4
-                        }
-                    })
-                },
-            );
-            ui.vertical(|ui| {
-                card(ui, |ui| {
-                    ui.columns(4, |cols| {
-                        for (i, (k, v)) in [
-                            (NAMES[self.target], ms(h.last())),
-                            (
-                                "Jitter",
-                                s.jitter().map_or("—".into(), |x| format!("{x:.1} ms")),
-                            ),
-                            ("Loss · 60", pct(s.loss())),
-                            ("Misses", h.lost.to_string()),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        {
-                            sub(&mut cols[i], k);
-                            cols[i].strong(v);
-                        }
-                    });
-                });
-                card(ui, |ui| {
-                    ui.strong("Connection quality");
-                    ui.columns(3, |cols| {
-                        for (i, col) in cols.iter_mut().enumerate() {
-                            col.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 4.;
-                                ui.spacing_mut().button_padding.x = 3.;
-                                gauge(ui, self.health[i].stats(60).score(), [IRIS, MINT, GOLD][i]);
-                                if ui.selectable_label(self.target == i, NAMES[i]).clicked() {
-                                    self.target = i
-                                }
-                            });
-                        }
-                    });
-                });
-            });
+        let accent = self.primary();
+        ui.horizontal_wrapped(|ui| {
+            for (i, name) in NAMES.iter().enumerate() {
+                if !self.layout.compact {
+                    gauge(
+                        ui,
+                        self.health[i].stats(60).score(),
+                        ink(ui, [IRIS, MINT, GOLD][i]),
+                    );
+                }
+                if ui.selectable_label(self.target == i, *name).clicked() {
+                    self.target = i;
+                }
+            }
+            ui.toggle_value(&mut self.layout.compact, "Compact");
+            if ui.button("Customize").clicked() {
+                self.page = 4;
+            }
         });
+        let h = &self.health[self.target];
+        let stats = h.stats(60);
         let ping: Vec<_> = h
             .samples
             .iter()
@@ -610,56 +646,135 @@ impl App {
                 .map(|r| r.map(|a| a[i]))
                 .collect::<Vec<_>>()
         };
-        ui.columns(2, |cols| {
-            chart(&mut cols[0], "Latency", &ping, "ms", self.primary(), false);
-            chart(&mut cols[1], "Download", &data(0), "Mbps", MINT, false);
-        });
-        ui.columns(2, |cols| {
-            card(&mut cols[0], |ui| {
-                ui.strong("Managed download");
-                ui.separator();
-                if let Some(j) = &self.job {
-                    progress(ui, j);
-                    let tries = j.ctrl.retries.load(Relaxed);
-                    if tries > 0 {
-                        sub(
-                            ui,
-                            format!("Connection interrupted · recovery attempt {tries} of 2"),
-                        );
-                    }
-                } else {
-                    sub(ui, "No active NYOR download");
-                }
-                sub(ui, self.game.as_deref().unwrap_or("No matching game"));
-                if ui.button("Gaming & files").clicked() {
-                    self.page = 2
+        let down = data(0);
+        let up = data(1);
+        let format_rate = |v: &Vec<Option<f64>>| {
+            v.last()
+                .copied()
+                .flatten()
+                .map_or("—".into(), |x| format!("{x:.1}"))
+        };
+        let summary = self.pairs.summary();
+        let score = nyor::dashboard::gaming_score(
+            self.health[1].stats(60).score(),
+            summary.fps,
+            summary.count,
+        );
+        let metrics = [
+            ("Ping", ms(h.last())),
+            (
+                "Jitter",
+                stats.jitter().map_or("—".into(), |x| format!("{x:.1} ms")),
+            ),
+            ("Loss · 60", pct(stats.loss())),
+            ("Down · Mbps", format_rate(&down)),
+            ("Up · Mbps", format_rate(&up)),
+        ];
+        card(ui, |ui| {
+            ui.columns(5, |cols| {
+                for (i, (label, value)) in metrics.iter().enumerate() {
+                    let col = &mut cols[i];
+                    sub(col, *label);
+                    col.label(
+                        RichText::new(value)
+                            .strong()
+                            .size(if self.layout.compact { 16. } else { 20. })
+                            .color(ink(
+                                col,
+                                [accent, Color32::WHITE, Color32::WHITE, MINT, IRIS][i],
+                            )),
+                    );
                 }
             });
-            chart(&mut cols[1], "Upload", &data(1), "Mbps", MINT, true);
+            if !self.layout.compact {
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    if ui.link(format!("Gateway   {}", cfg.router)).clicked() {
+                        self.page = 4;
+                    }
+                    let t = self.start.elapsed().as_secs();
+                    sub(
+                        ui,
+                        format!("Session   {:02}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60),
+                    );
+                    sub(
+                        ui,
+                        if cfg.adapter.is_empty() {
+                            "All adapters"
+                        } else {
+                            &cfg.adapter
+                        },
+                    );
+                });
+            }
         });
-        if let Some(p) = self.timeline.focus() {
-            ui.horizontal_wrapped(|ui| {
+        let enabled: Vec<_> = (0..6).filter(|&i| self.layout.widgets[i]).collect();
+        let small = self.layout.compact;
+        let motion = self.layout.motion;
+        for row in enabled.chunks(2) {
+            ui.columns(row.len(),|cols|{
+                for (&widget,col) in row.iter().zip(cols){
+                    match widget{
+                        0=>chart(col,"Latency",&ping,"ms",accent,false,small,motion),
+                        1=>chart(col,"Download",&down,"Mbps",MINT,false,small,motion),
+                        2=>chart(col,"Upload",&up,"Mbps",IRIS,true,small,motion),
+                        3=>card(col,|ui|{
+                            ui.strong("Today  ·  PHT");
+                            ui.columns(2,|cols|{
+                                for (i,label) in ["Received","Sent"].iter().enumerate(){
+                                    let ui=&mut cols[i];
+                                    sub(ui,*label);
+                                    let v=nyor::dashboard::amount(self.usage.bytes[i]);
+                                    ui.label(RichText::new(v).size(17.).strong().color(ink(ui,[MINT,IRIS][i])));
+                                }
+                            });
+                            if !small{sub(ui,"Observed while NYOR runs. Virtual adapters may duplicate traffic.");}
+                            if self.usage_error{ui.colored_label(ink(ui,GOLD),"Totals in memory only. Check Settings.");}
+                        }),
+                        4=>card(col,|ui|{
+                            ui.strong("Gaming score");
+                            ui.horizontal(|ui|{
+                                gauge(ui,score,accent);
+                                ui.vertical(|ui|{
+                                    if let Some(n)=score{ui.strong(format!("{n} / 100"));}else if ui.link("Connect FPS data").clicked(){self.page=5;}
+                                    sub(ui,format!("{} paired readings",summary.count));
+                                });
+                            });
+                            if !small{sub(ui,"70% Cloudflare quality · 30% FPS toward 60. Needs 10 paired readings.");}
+                        }),
+                        _=>card(col,|ui|{
+                            ui.strong("Managed downloads");
+                            if let Some(j)=&self.job{
+                                if j.ctrl.paused.load(Relaxed){ui.label("Paused manually");}
+                                else if j.ctrl.latency_hold.load(Relaxed){ui.label("Paused for latency");}
+                                progress(ui,j);
+                                if j.ctrl.retries.load(Relaxed)>0{sub(ui,format!("Recovery attempt {} / 2",j.ctrl.retries.load(Relaxed)));}
+                            }else{sub(ui,"No active NYOR transfer");}
+                            if ui.link(format!("{} waiting    /    Gaming & files",self.queue.waiting.len())).clicked(){self.page=2;}
+                            if !small{sub(ui,self.game.as_deref().unwrap_or("No matching game"));}
+                        })
+                    }
+                }
+            });
+        }
+        ui.horizontal_wrapped(|ui| {
+            if let Some(pattern) = self.timeline.focus() {
                 ui.colored_label(
-                    tint(p),
+                    ink(ui, tint(pattern)),
                     format!(
                         "{} / {} clear rounds",
                         self.timeline.count(Pattern::Clear),
                         self.timeline.0.len()
                     ),
                 );
-                if ui.link("View diagnostics").clicked() {
-                    self.page = 6
-                }
-            });
-        }
-        sub(
-            ui,
-            if cfg.adapter.is_empty() {
-                "Traffic totals include all adapters, including virtual interfaces."
-            } else {
-                &cfg.adapter
-            },
-        );
+            }
+            if ui.link("Network health").clicked() {
+                self.page = 1;
+            }
+            if ui.link("Diagnostics").clicked() {
+                self.page = 6;
+            }
+        });
     }
     fn health(&mut self, ui: &mut Ui) {
         for (i, h) in self.health.iter().enumerate() {
@@ -673,9 +788,9 @@ impl App {
                     }
                     big(ui, ms(h.last()), IRIS);
                     if a.count < 10 {
-                        ui.colored_label(MUTED, "Collecting samples");
+                        ui.colored_label(ink(ui, MUTED), "Collecting samples");
                     } else if a.misses >= 3 {
-                        ui.colored_label(GOLD, "Repeated misses");
+                        ui.colored_label(ink(ui, GOLD), "Repeated misses");
                     }
                 });
                 sub(ui,format!("Last 60    {}     •     5 min    {}     •     Session    {} missed / {} sent     •     {} local errors",pct(a.loss()),pct(b.loss()),h.lost,h.sent,h.errors));
@@ -727,7 +842,7 @@ impl App {
                 if self.dead || self.missing_adapter {
                     sub(ui, "Waiting for monitoring data");
                 } else if gaming {
-                    ui.colored_label(GOLD, self.guard.status());
+                    ui.colored_label(ink(ui, GOLD), self.guard.status());
                 } else {
                     sub(ui, "Waiting for gaming mode");
                 }
@@ -760,7 +875,7 @@ impl App {
             }
             if let Some(j) = &self.job {
                 if j.ctrl.latency_hold.load(Relaxed) {
-                    ui.colored_label(GOLD, "Waiting for stable ping");
+                    ui.colored_label(ink(ui, GOLD), "Waiting for stable ping");
                 }
                 progress(ui, j);
                 let tries = j.ctrl.retries.load(Relaxed);
@@ -909,6 +1024,57 @@ impl App {
     fn settings(&mut self, ui: &mut Ui) {
         self.save_button(ui);
         self.appearance(ui);
+        card(ui, |ui| {
+            ui.strong("Dashboard widgets");
+            ui.horizontal_wrapped(|ui| {
+                for (i, title) in [
+                    "Latency",
+                    "Download",
+                    "Upload",
+                    "Today",
+                    "Gaming score",
+                    "Queue",
+                ]
+                .iter()
+                .enumerate()
+                {
+                    ui.checkbox(&mut self.layout.widgets[i], *title);
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut self.layout.compact, "Compact dashboard");
+                ui.checkbox(&mut self.layout.motion, "Animate charts");
+                if ui.small_button("Show all").clicked() {
+                    self.layout.widgets = [true; 6];
+                }
+                if ui.link("View dashboard").clicked() {
+                    self.page = 0;
+                }
+            });
+            ui.checkbox(
+                &mut self.layout.remember_totals,
+                "Keep daily totals across restarts",
+            );
+            sub(ui,"Saves only the day and two byte counts on this PC. Resets at midnight PHT. Save settings to keep these choices.");
+            if self.usage_error {
+                ui.colored_label(
+                    ink(ui, GOLD),
+                    "Could not read or save totals. The existing file was left alone.",
+                );
+            }
+            if ui.small_button("Clear daily totals").clicked() {
+                let result = self
+                    .path
+                    .as_ref()
+                    .map(|p| std::fs::remove_file(p.with_file_name("usage.json")));
+                self.usage_error =
+                    matches!(result,Some(Err(e)) if e.kind()!=std::io::ErrorKind::NotFound);
+                if !self.usage_error {
+                    self.usage = Default::default();
+                }
+            }
+        });
+
         self.hud_controls(ui);
         card(ui, |ui| {
             let mut cfg = self.cfg.lock().unwrap();
@@ -1064,6 +1230,9 @@ impl App {
         let ctx = root.ctx().clone();
         let (bg, panel, _) = PALETTES[self.theme];
         let accent = self.primary();
+        if self.theme == 4 {
+            *root.visuals_mut() = Visuals::light();
+        }
         root.visuals_mut().panel_fill = panel;
         root.visuals_mut().selection.bg_fill = accent.gamma_multiply(0.32);
         root.visuals_mut().hyperlink_color = accent;
@@ -1096,7 +1265,7 @@ impl App {
                         RichText::new("NYOR")
                             .size(19.)
                             .strong()
-                            .color(Color32::WHITE),
+                            .color(ink(ui, Color32::WHITE)),
                     );
                     if ui.button("«").on_hover_text("Collapse sidebar").clicked() {
                         self.fold = !self.fold
@@ -1136,9 +1305,9 @@ impl App {
                         .on_hover_text(*title);
                     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, *title));
                     let c = if active || response.hovered() {
-                        Color32::WHITE
+                        ink(ui, Color32::WHITE)
                     } else {
-                        MUTED
+                        ink(ui, MUTED)
                     };
                     let mid = response.rect.center();
                     self.nav[i] = mid;
@@ -1217,7 +1386,7 @@ impl App {
                 });
                 if self.dead {
                     ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(GOLD, "Waiting for fresh network readings");
+                        ui.colored_label(ink(ui, GOLD), "Waiting for fresh network readings");
                         let now = self.start.elapsed().as_secs();
                         if let Some(left) = self.watch.countdown(now) {
                             sub(ui, format!("Retry in {left}s"));
@@ -1232,7 +1401,7 @@ impl App {
                 } else if self.missing_adapter {
                     ui.horizontal_wrapped(|ui| {
                         ui.colored_label(
-                            GOLD,
+                            ink(ui, GOLD),
                             "Selected adapter unavailable · adaptive pacing suspended",
                         );
                         if ui.small_button("Choose adapter").clicked() {
@@ -1242,7 +1411,7 @@ impl App {
                 }
                 if let Some(text) = self.active_alert().map(str::to_owned) {
                     ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(GOLD, text);
+                        ui.colored_label(ink(ui, GOLD), text);
                         if ui.small_button("Dismiss").clicked() {
                             self.alert = None;
                         }
@@ -1281,6 +1450,7 @@ mod tests {
             cfg: app.cfg.lock().unwrap().clone(),
             at,
             metrics: [Some(12.), Some(55.), None, Some(60.)],
+            bytes: [0, 0],
             rates: Some([9., 0.5]),
             game: Some("dnplayer.exe".into()),
             probes: [Probe::Reply(12); 3],
@@ -1385,6 +1555,7 @@ mod tests {
                 cfg: cfg.clone(),
                 at,
                 metrics: [None, None, None, Some(60.)],
+                bytes: [0, 0],
                 rates: None,
                 game: (at < 23).then(|| "dnplayer.exe".to_string()),
                 probes: [Probe::Reply(ms); 3],
@@ -1429,18 +1600,22 @@ mod tests {
             assert!(app.hud_text().2.contains("No cap"));
             app.game = Some("dnplayer.exe".into());
             assert!(app.hud_text().2.contains("20 Mbps"));
-            for fold in [true, false] {
-                app.fold = fold;
-                for i in 0..PAGES.len() {
-                    app.page = i;
-                    let result = ctx.run_ui(
-                        RawInput {
-                            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
-                            ..Default::default()
-                        },
-                        |ctx| app.paint(ctx),
-                    );
-                    assert!(!result.shapes.is_empty());
+            for theme in 0..5 {
+                app.theme = theme;
+                for fold in [true, false] {
+                    app.layout.compact = fold;
+                    app.fold = fold;
+                    for i in 0..PAGES.len() {
+                        app.page = i;
+                        let result = ctx.run_ui(
+                            RawInput {
+                                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                                ..Default::default()
+                            },
+                            |ctx| app.paint(ctx),
+                        );
+                        assert!(!result.shapes.is_empty());
+                    }
                 }
             }
         }
@@ -1451,6 +1626,7 @@ impl App {
         if ui.button("Save settings & profiles").clicked() {
             let cfg = self.cfg.lock().unwrap();
             let settings = Prefs {
+                layout: self.layout.clone(),
                 games: cfg.games.clone(),
                 profiles: cfg.profiles.clone(),
                 router: cfg.router,
@@ -1466,8 +1642,12 @@ impl App {
                 adaptive: self.adaptive,
                 hud: self.hud,
             };
+            drop(cfg);
             self.notice = match self.path.as_ref().map(|p| settings.save(p)) {
-                Some(Ok(())) => "Settings and profiles saved locally".into(),
+                Some(Ok(())) => {
+                    self.save_usage();
+                    "Settings and profiles saved locally".into()
+                }
                 _ => "Save failed. Check the settings and local folder access.".into(),
             };
         }
@@ -1482,7 +1662,7 @@ impl App {
                 ui.strong("Gaming performance");
                 sub(ui, self.game.as_deref().unwrap_or("No matching game"));
                 if self.adaptive && !self.dead && !self.missing_adapter && self.base_rate() > 0 {
-                    ui.colored_label(GOLD, self.guard.status());
+                    ui.colored_label(ink(ui, GOLD), self.guard.status());
                     if self.guard.stage != Stage::Full {
                         sub(ui, format!("Recovery  {} / 5", self.guard.stable));
                     }
@@ -1571,6 +1751,8 @@ impl App {
                         if idx == 3 { "FPS" } else { "%" },
                         if i == 0 { self.primary() } else { MINT },
                         false,
+                        false,
+                        self.layout.motion,
                     );
                 }
             });
@@ -1696,7 +1878,7 @@ impl App {
                     ui.selectable_value(
                         &mut self.hud.color,
                         i,
-                        RichText::new(*k).color([MINT, IRIS, GOLD][i]),
+                        RichText::new(*k).color(ink(ui, [MINT, IRIS, GOLD][i])),
                     );
                 }
             });
@@ -1831,7 +2013,7 @@ impl App {
             );
             self.save_button(ui);
             if let Some(w) = &self.journal.warning {
-                ui.colored_label(GOLD, w);
+                ui.colored_label(ink(ui, GOLD), w);
             }
             if self.confirm {
                 ui.horizontal_wrapped(|ui| {
@@ -1869,7 +2051,7 @@ impl App {
         {
             card(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(IRIS, &s.game);
+                    ui.colored_label(ink(ui, IRIS), &s.game);
                     let age = clock.saturating_sub(s.started);
                     sub(
                         ui,
@@ -1899,7 +2081,7 @@ impl App {
                             id == s.started && t.elapsed() < Duration::from_secs(2)
                         })
                     {
-                        ui.colored_label(MINT, "Copied");
+                        ui.colored_label(ink(ui, MINT), "Copied");
                     }
                 });
                 let avg = if s.replies > 0 {
@@ -2025,6 +2207,7 @@ impl App {
 }
 impl Drop for App {
     fn drop(&mut self) {
+        self.save_usage();
         if self.journal.current.is_some() {
             self.journal.flush();
         }
@@ -2046,7 +2229,7 @@ fn show_comparison(ui: &mut Ui, c: Comparison) {
         }
     });
     if let Some(delta) = c.delta() {
-        ui.colored_label(IRIS, format!("Busy minus quiet   {delta:+.1} ms"));
+        ui.colored_label(ink(ui, IRIS), format!("Busy minus quiet   {delta:+.1} ms"));
     } else {
         sub(ui, "Comparison needs 10 replies in each group.");
     }
@@ -2072,17 +2255,21 @@ impl HudView for Hud {
         ui.label(
             RichText::new(line)
                 .size(15. * self.scale())
-                .color([MINT, IRIS, GOLD][self.color]),
+                .color(ink(ui, [MINT, IRIS, GOLD][self.color])),
         );
         if !traffic.is_empty() {
             ui.label(
                 RichText::new(traffic)
                     .size(14. * self.scale())
-                    .color(Color32::WHITE),
+                    .color(ink(ui, Color32::WHITE)),
             );
         }
         if self.hardware {
-            ui.label(RichText::new(stats).size(14. * self.scale()).color(MUTED));
+            ui.label(
+                RichText::new(stats)
+                    .size(14. * self.scale())
+                    .color(ink(ui, MUTED)),
+            );
         }
     }
 }
@@ -2107,7 +2294,7 @@ impl App {
                 ui.horizontal(|ui| {
                     sub(ui, name);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.colored_label(MINT, value);
+                        ui.colored_label(ink(ui, MINT), value);
                     });
                 });
             }
@@ -2158,6 +2345,7 @@ pub fn offline_check() {
             cfg: cfg.clone(),
             at: t,
             metrics: [Some(24.), Some(41.), None, None],
+            bytes: [0, 0],
             rates: Some([1., 0.5]),
             game: active.then(|| "dnplayer.exe".to_owned()),
             probes,
@@ -2167,7 +2355,8 @@ pub fn offline_check() {
         app.update_data();
         assert_eq!(app.rate(), if active { 20 } else { 0 });
         app.page = t as usize % PAGES.len();
-        app.theme = (t as usize / 32) % 4;
+        app.theme = (t as usize / 32) % 5;
+        app.layout.compact = t % 3 == 0;
         app.fold = t / 8 % 2 == 0;
         let size = if t / 16 % 2 == 0 {
             vec2(860., 600.)
@@ -2260,7 +2449,7 @@ fn nav_icon(p: &Painter, o: Pos2, index: usize, color: Color32) {
         }
     }
 }
-const PALETTES: [(Color32, Color32, Color32); 4] = [
+const PALETTES: [(Color32, Color32, Color32); 5] = [
     (BG, PANEL, IRIS),
     (Color32::BLACK, Color32::from_rgb(13, 17, 19), MINT),
     (
@@ -2273,6 +2462,11 @@ const PALETTES: [(Color32, Color32, Color32); 4] = [
         Color32::from_rgb(41, 22, 35),
         Color32::from_rgb(255, 165, 180),
     ),
+    (
+        Color32::from_rgb(243, 244, 250),
+        Color32::WHITE,
+        Color32::from_rgb(78, 55, 168),
+    ),
 ];
 impl App {
     fn primary(&self) -> Color32 {
@@ -2280,7 +2474,13 @@ impl App {
             return PALETTES[self.theme].2;
         };
         let color = Color32::from_rgb(r, g, b);
-        if color.intensity() < 0.55 {
+        if self.theme == 4 {
+            if color.intensity() > 0.45 {
+                color.lerp_to_gamma(Color32::BLACK, 0.55)
+            } else {
+                color
+            }
+        } else if color.intensity() < 0.55 {
             color.lerp_to_gamma(Color32::WHITE, 0.55)
         } else {
             color
@@ -2290,9 +2490,12 @@ impl App {
         card(ui, |ui| {
             ui.strong("Appearance");
             ui.horizontal_wrapped(|ui| {
-                for (i, name) in ["Iris", "AMOLED", "Ocean", "Rose"].into_iter().enumerate() {
+                for (i, name) in ["Iris dark", "AMOLED", "Ocean", "Rose", "Light"]
+                    .into_iter()
+                    .enumerate()
+                {
                     if ui
-                        .selectable_label(self.theme == i, RichText::new(name).color(PALETTES[i].2))
+                        .selectable_label(self.theme == i, RichText::new(name))
                         .clicked()
                     {
                         self.theme = i;
@@ -2315,7 +2518,7 @@ impl App {
             });
             sub(
                 ui,
-                "Dark accents are lightened for readability. Save to keep your changes.",
+                "Accents adjust for contrast. Save to keep your changes.",
             );
         });
     }

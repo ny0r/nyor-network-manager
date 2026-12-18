@@ -142,3 +142,11 @@ If readings stop for more than 12 seconds, NYOR clears stale live graphs and end
 When the monitor channel disconnects, the live app retries after 2, 5 and 15 seconds, then offers **Restart monitor**. Thirty accepted rounds restore the automatic retry budget. A slow but connected worker is never duplicated. If it remains stuck, exit and reopen after any transfers finish.
 
 If a selected network adapter disappears from the system list, NYOR suspends adaptive pacing and leaves the adapter selection unchanged. The **Choose adapter** shortcut opens Settings. After the adapter returns, the first transfer rate is discarded to avoid a misleading spike. Ping probes use the Windows route independently of the traffic adapter. The Windows test suite simulates channel loss, delayed readings and adapter changes.
+
+### Alpha 13 · Dashboard
+
+Choose a target to see its ping history, jitter and recent loss. The three rings use the existing ICMP quality estimates. Hover over a graph for each measured value. Compact shortens the graphs and hides secondary explanations. Customize opens Settings, where you can show or hide six widgets, turn off chart animation and select Light, Iris dark, AMOLED, Ocean or Rose. Save settings & profiles retains your choices.
+
+**Today** counts received and sent bytes on the monitored adapter from valid readings while NYOR runs. The day rolls over at midnight in the Philippines (UTC+8). Usage combines the selected interfaces over time. Virtual adapters can double-count traffic. Idle app time, missing readings and sleep gaps may make totals differ from provider billing. Totals are in memory by default. Optional local storage in usage.json keeps just the day and two byte totals, updated about once a minute and on normal exit. Clear daily totals removes the saved file and resets the current counters.
+
+**Gaming score** is an estimate out of 100. It combines 70% Cloudflare quality over the last 60 rounds with 30% average paired FPS relative to a 60 FPS target. FPS above 60 earns the same credit. Load a live single-game PresentMon CSV on Performance. At least ten paired samples and a valid network score are required. This estimate cannot measure the game server directly.

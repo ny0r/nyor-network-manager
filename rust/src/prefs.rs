@@ -14,6 +14,8 @@ pub struct Profile {
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Prefs {
     #[serde(default)]
+    pub layout: crate::dashboard::Layout,
+    #[serde(default)]
     pub theme: usize,
     #[serde(default)]
     pub accent: Option<[u8; 3]>,
@@ -45,6 +47,7 @@ impl Default for Prefs {
             profiles: vec![],
             folded: false,
             target: 1,
+            layout: Default::default(),
             theme: 0,
             accent: None,
             hud: Hud::default(),
@@ -73,7 +76,7 @@ impl Prefs {
             && self.games.chars().count() <= 512
             && self.adapter.len() <= 1024
             && self.target < 3
-            && self.theme < 4
+            && self.theme < 5
             && self.hud.corner < 4
             && self.hud.size <= 2
             && self.hud.color < 3

@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+pub mod dashboard;
 pub mod frames;
 pub mod gaming;
 pub mod insights;

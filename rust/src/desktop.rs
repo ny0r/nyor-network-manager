@@ -1,5 +1,5 @@
 use crate::{
-    monitor::{self, Config, Round},
+    monitor::{Config, Round},
     transfer::Job,
 };
 use eframe::egui::*;
@@ -188,9 +188,12 @@ impl App {
         let start = Instant::now();
         Self {
             #[cfg(not(test))]
-            rx: monitor::start(cfg.clone(), start),
+            rx: crate::monitor::start(cfg.clone(), start),
             #[cfg(test)]
-            rx: std::sync::mpsc::channel().1,
+            rx: {
+                let _worker = crate::monitor::start;
+                std::sync::mpsc::channel().1
+            },
             cfg,
             start,
             health: Default::default(),
@@ -324,6 +327,8 @@ impl App {
                     ui.columns(3, |cols| {
                         for (i, col) in cols.iter_mut().enumerate() {
                             col.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.;
+                                ui.spacing_mut().button_padding.x = 3.;
                                 gauge(ui, self.health[i].stats(60).score(), [IRIS, MINT, GOLD][i]);
                                 if ui.selectable_label(self.target == i, NAMES[i]).clicked() {
                                     self.target = i
@@ -563,7 +568,7 @@ impl App {
                 ui.add_space(10.);
                 for (i, title) in PAGES.iter().enumerate() {
                     let active = self.page == i;
-                    let icon = ["▤", "♥", "▶", "↺", "⚙"][i];
+                    let icon = ["◆", "♥", "▶", "↺", "⚙"][i];
                     let b = Button::new(
                         RichText::new(if self.fold {
                             icon.into()
@@ -622,6 +627,7 @@ impl App {
                     ui.colored_label(GOLD, "Monitoring stopped. Values are stale.");
                 }
                 ui.add_space(8.);
+                let width_before = ui.available_width();
                 let content = ScrollArea::vertical().show(ui, |ui| match self.page {
                     0 => self.dashboard(ui),
                     1 => self.health(ui),
@@ -645,13 +651,13 @@ impl App {
                 });
                 #[cfg(test)]
                 assert!(
-                    content.content_size.x <= ui.available_width() + 2.,
+                    content.content_size.x <= width_before + 2.,
                     "Page {} needs {} of {} px",
                     self.page,
                     content.content_size.x,
-                    ui.available_width()
+                    width_before
                 );
-                let _ = content;
+                let _ = (content, width_before);
             });
     }
 }

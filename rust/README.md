@@ -1,5 +1,7 @@
 # NYOR for Windows · Rust source preview
 
+![Rust dashboard rendered offline with sample data](dashboard.png)
+
 The distribution hold in [SECURITY.md](../SECURITY.md) remains in effect. The Rust project has no dependency on the old executable or its updater. Changing languages does not resolve the original alert.
 
 | Workspace | Current scope |

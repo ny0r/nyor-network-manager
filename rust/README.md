@@ -8,11 +8,11 @@ The distribution hold in [SECURITY.md](../SECURITY.md) remains in effect. The Ru
 | --- | --- |
 | Dashboard | Collapsible sidebar, three scores, latency, traffic and transfer status |
 | Network health | Concurrent Windows ICMP probes of the router, Cloudflare and Google, recent 60 samples, five minutes and session counts |
-| Gaming & files | LDPlayer defaults, editable process list, Auto, Gaming and Normal, one managed HTTPS transfer with pause, resume and cancellation |
+| Gaming & files | LDPlayer defaults, editable process list, Auto, Gaming and Normal, managed HTTPS queue with pause, resume, reorder and cancellation |
 | History | Up to 200 recent events in memory and optional local game summaries |
 | Security | Release hold, download checks, browser status and local privacy controls |
 | Diagnostics | Latest 60 aligned rounds with timeout patterns and suggested checks |
-| Settings | Customize the overlay. Save router, timeout, adapter, target, sidebar state, game list, mode, cap and profiles |
+| Settings | Choose a theme and customize the overlay. Save router, timeout, adapter, target, sidebar state, game list, mode, cap and profiles |
 | Performance | CPU, RAM, busiest Windows 3D engine and optional frame rate with 60 samples per graph |
 
 The initial router is 192.168.110.1. All interfaces may count VPN traffic twice. Select a specific interface if needed. Probe errors are separate from timeouts. Jitter compares adjacent successful replies. Scores use the previous loss, delay and jitter formula after ten valid probes. They are estimates of ICMP quality.
@@ -68,3 +68,17 @@ The download field masks links by default. Review the destination hostname befor
 CI builds a temporary Rust EXE and single-file inspection ZIP, verifies their content and scans both. The Windows runner verifies the EXE digest again before invoking its offline check. This mode uses 1,200 synthetic updates, eight headless pages, sidebar and size changes, game detection transitions, bounded histories and UI tessellation. It skips real network requests, user settings, tray registration and GPU display. The original quarantined version is never launched. No artifact is uploaded.
 
 Passing these checks does not lift the release hold. Authenticode signing, resolution of the original detection, interactive Windows testing and review of the final distribution package remain open.
+
+### Alpha 5 · Queue and appearance
+
+**Gaming & files** accepts up to 20 waiting direct links and runs one transfer at a time. Use Up, Down or Remove to edit the order. Hold next file stops the queue after the current file. Pause and Cancel apply to the current file only. A completed, cancelled or failed transfer advances to the next file unless the queue is held. Waiting links are discarded on exit. The display shows the source host and file type, without query strings. Transfers retain Alpha 4's HTTPS, file type, size and zone checks.
+
+**Settings → Appearance** provides Iris, AMOLED, Ocean and Rose with an optional custom accent. Dark custom colors are lightened for readability. Save settings & profiles to retain your choice. Earlier preferences default to Iris.
+
+Idle UI wakeups are scheduled once per second. Process enumeration runs about every two seconds and refreshes immediately on process-list changes in settings. The monitor retains matching process names only. Game activation and restoration can lag by about two seconds or longer during slow probe rounds.
+
+### Alpha 5 release checks
+
+The scanned Rust executable supports three separate CI checks. The offline check drives navigation using synthetic pointer events before the 1,200-round simulation. The network check samples CPU and peak working set during 20 live rounds against loopback, Cloudflare and Google from the Windows runner. ICMP filtering on the runner may prevent public replies. These measurements describe the runner only. The window check requests an actual desktop window and exercises all eight navigation targets with programmatic clicks. A window initialization warning means that interactive testing is still required.
+
+The distribution hold remains in force. No signing, release upload, native browser integration or automatic installer is enabled. Real-device gaming, actual transfers, tray recovery, hardware rendering, the original Defender investigation and final package approval remain separate release checks.

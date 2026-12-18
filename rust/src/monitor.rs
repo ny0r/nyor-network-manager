@@ -91,6 +91,10 @@ pub fn start(settings: Arc<Mutex<Config>>, start: Instant) -> Receiver<Round> {
             (send, recv)
         });
         let mut first = true;
+        let mut running = Vec::<String>::new();
+        let mut scan = Instant::now();
+        let mut last_game = None;
+        let mut last_list = (String::new(), Vec::new());
         loop {
             let tick = Instant::now();
             let cfg = settings.lock().unwrap().clone();
@@ -103,22 +107,39 @@ pub fn start(settings: Arc<Mutex<Config>>, start: Instant) -> Receiver<Round> {
                 let _ = send.send((ip, cfg.timeout));
             }
             let probes = std::array::from_fn(|i| workers[i].1.recv().unwrap_or(Probe::Error));
-            system.refresh_processes_specifics(
-                ProcessesToUpdate::All,
-                true,
-                ProcessRefreshKind::nothing(),
-            );
-            let running = system
-                .processes()
-                .values()
-                .map(|p| p.name().to_string_lossy())
-                .collect::<Vec<_>>();
-            let game = cfg
-                .profiles
-                .iter()
-                .find_map(|p| running.iter().find(|n| matches_game(&p.process, n)))
-                .or_else(|| running.iter().find(|n| matches_game(&cfg.games, n)))
-                .map(|n| n.to_string());
+            if first
+                || scan.elapsed() >= Duration::from_millis(1850)
+                || last_list.0 != cfg.games
+                || last_list.1 != cfg.profiles
+            {
+                scan = Instant::now();
+                system.refresh_processes_specifics(
+                    ProcessesToUpdate::All,
+                    true,
+                    ProcessRefreshKind::nothing(),
+                );
+                running.clear();
+                for p in system.processes().values() {
+                    let n = p.name().to_string_lossy();
+                    if matches_game(&cfg.games, &n)
+                        || cfg
+                            .profiles
+                            .iter()
+                            .any(|item| matches_game(&item.process, &n))
+                    {
+                        running.push(n.into_owned());
+                    }
+                }
+                last_game = cfg
+                    .profiles
+                    .iter()
+                    .find_map(|p| running.iter().find(|n| matches_game(&p.process, n)))
+                    .or_else(|| running.first())
+                    .cloned();
+                last_list.0.clone_from(&cfg.games);
+                last_list.1.clone_from(&cfg.profiles);
+            }
+            let game = last_game.clone();
             system.refresh_cpu_usage();
             system.refresh_memory();
             let metrics = [
@@ -162,4 +183,35 @@ pub fn start(settings: Arc<Mutex<Config>>, start: Instant) -> Receiver<Round> {
         }
     });
     rx
+}
+/// Runner-only smoke check using loopback instead of a private network gateway.
+pub fn network_check() {
+    let config = Config {
+        router: Ipv4Addr::LOCALHOST,
+        games: String::new(),
+        timeout: 850,
+        adapter: String::new(),
+        profiles: vec![],
+        csv: None,
+    };
+    let rx = start(Arc::new(Mutex::new(config)), Instant::now());
+    let mut health: [nyor::Health; 3] = Default::default();
+    for _ in 0..20 {
+        let r = rx
+            .recv_timeout(Duration::from_secs(6))
+            .expect("monitor deadline");
+        for (h, p) in health.iter_mut().zip(r.probes) {
+            h.add(r.at, p);
+        }
+    }
+    for (name, h) in ["loopback", "Cloudflare", "Google"].iter().zip(&health) {
+        println!(
+            "Probe {name} replies={} timeouts={} errors={}",
+            h.sent - h.lost,
+            h.lost,
+            h.errors
+        );
+        assert_eq!(h.sent + h.errors, 20);
+    }
+    assert!(health[0].sent > health[0].lost, "No loopback reply");
 }

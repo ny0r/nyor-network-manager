@@ -1842,7 +1842,7 @@ dependencies = [
 
 [[package]]
 name = "nyor"
-version = "1.8.0-alpha.4"
+version = "1.8.0-alpha.5"
 dependencies = [
  "dirs",
  "eframe",

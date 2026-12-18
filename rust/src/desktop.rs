@@ -42,7 +42,7 @@ const PAGES: [&str; 8] = [
 ];
 fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     Frame::new()
-        .fill(PANEL)
+        .fill(ui.visuals().panel_fill)
         .stroke(Stroke::new(1_f32, BORDER))
         .corner_radius(10)
         .inner_margin(16)
@@ -170,6 +170,11 @@ pub struct App {
     router: String,
     log: VecDeque<String>,
     job: Option<Job>,
+    queue: crate::transfer::Queue,
+    theme: usize,
+    accent: Option<[u8; 3]>,
+    nav: [Pos2; 8],
+    check: Option<usize>,
     url: String,
     reveal_link: bool,
     message: String,
@@ -256,6 +261,11 @@ impl App {
             router: router.to_string(),
             log: Default::default(),
             job: None,
+            queue: Default::default(),
+            theme: pref.theme,
+            accent: pref.accent,
+            nav: [Pos2::ZERO; 8],
+            check: None,
             url: String::new(),
             reveal_link: false,
             message: String::new(),
@@ -308,7 +318,7 @@ impl App {
                     break;
                 }
             };
-            let cfg = self.cfg.lock().unwrap().clone();
+            let cfg = self.cfg.lock().unwrap();
             if r.cfg.router != cfg.router
                 || r.cfg.adapter != cfg.adapter
                 || r.cfg.games != cfg.games
@@ -318,6 +328,7 @@ impl App {
             {
                 continue;
             }
+            drop(cfg);
             self.timeline.add(r.probes);
             if self.remember {
                 self.journal.update(r.game.as_deref(), r.at, r.probes);
@@ -358,8 +369,14 @@ impl App {
             };
             if let Some(msg) = result {
                 self.job = None;
+                self.queue.finish();
                 self.event(msg.clone());
                 self.message = msg;
+            }
+        }
+        if self.job.is_none() {
+            if let Some(link) = self.queue.take_next() {
+                self.job = Some(Job::start(link, self.rate()));
             }
         }
     }
@@ -449,7 +466,7 @@ impl App {
                 .collect::<Vec<_>>()
         };
         ui.columns(2, |cols| {
-            chart(&mut cols[0], "Latency", &ping, "ms", IRIS, false);
+            chart(&mut cols[0], "Latency", &ping, "ms", self.primary(), false);
             chart(&mut cols[1], "Download", &data(0), "Mbps", MINT, false);
         });
         ui.columns(2, |cols| {
@@ -542,15 +559,27 @@ impl App {
             sub(ui,"Auto applies the limit while a listed process runs. Normal removes it. Only NYOR transfers are affected.");
         });
         card(ui, |ui| {
-            ui.strong("Managed download");
+            ui.horizontal_wrapped(|ui| {
+                ui.strong("Download queue");
+                sub(ui, format!("{} waiting  /  20", self.queue.waiting.len()));
+                if ui
+                    .small_button(if self.queue.held {
+                        "Continue queue"
+                    } else {
+                        "Hold next file"
+                    })
+                    .clicked()
+                {
+                    self.queue.held = !self.queue.held;
+                }
+            });
             sub(
                 ui,
-                "Direct HTTPS links only · PDF, JPG, JPEG, PNG, WebP, MP3, MP4, TXT or CSV",
+                "Direct HTTPS · PDF, JPEG, PNG, WebP, MP3, MP4, TXT, CSV · 2 GiB per file",
             );
-            sub(
-                ui,
-                "2 GiB maximum · File header checked · Saved to NTFS Downloads without opening.",
-            );
+            if let Some(label) = &self.queue.active {
+                ui.colored_label(self.primary(), format!("Saving   {label}"));
+            }
             if let Some(j) = &self.job {
                 progress(ui, j);
                 ui.horizontal(|ui| {
@@ -572,32 +601,65 @@ impl App {
                         ui.label("Waiting for the current read to finish…");
                     }
                 });
-            } else {
-                ui.add(
-                    TextEdit::singleline(&mut self.url)
-                        .password(!self.reveal_link)
-                        .char_limit(8192)
-                        .hint_text("https://")
-                        .desired_width(f32::INFINITY),
-                );
-                ui.checkbox(&mut self.reveal_link, "Show full link");
-                if let Ok(link) = reqwest::Url::parse(self.url.trim()) {
-                    if let Some(host) = link.host_str() {
-                        sub(ui, format!("Source host    {host}"));
-                    }
+            }
+            ui.add(
+                TextEdit::singleline(&mut self.url)
+                    .password(!self.reveal_link)
+                    .char_limit(8192)
+                    .hint_text("https://")
+                    .desired_width(f32::INFINITY),
+            );
+            ui.checkbox(&mut self.reveal_link, "Show full link");
+            if let Ok(link) = reqwest::Url::parse(self.url.trim()) {
+                if let Some(host) = link.host_str() {
+                    sub(ui, format!("Source host    {host}"));
                 }
+            }
+            ui.horizontal_wrapped(|ui| {
                 if ui
-                    .add_enabled(
-                        !self.url.trim().is_empty(),
-                        Button::new("Save to Downloads"),
-                    )
+                    .add_enabled(!self.url.trim().is_empty(), Button::new("Add to queue"))
                     .clicked()
                 {
-                    self.message.clear();
-                    self.reveal_link = false;
-                    self.job = Some(Job::start(std::mem::take(&mut self.url), self.rate()));
+                    match self.queue.add(&self.url) {
+                        Ok(()) => {
+                            self.url.clear();
+                            self.message.clear();
+                            self.reveal_link = false;
+                        }
+                        Err(e) => self.message = e.to_string(),
+                    }
                 }
+                sub(ui, "One at a time · Waiting links clear on exit");
+            });
+            if !self.message.is_empty() {
                 ui.label(&self.message);
+            }
+            let mut action = None;
+            for (i, item) in self.queue.waiting.iter().enumerate() {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.add_enabled(i > 0, Button::new("Up")).clicked() {
+                        action = Some((i, 0));
+                    }
+                    if ui
+                        .add_enabled(i + 1 < self.queue.waiting.len(), Button::new("Down"))
+                        .clicked()
+                    {
+                        action = Some((i, 1));
+                    }
+                    if ui.small_button("Remove").clicked() {
+                        action = Some((i, 2));
+                    }
+                    sub(ui, format!("{}. {}", i + 1, item.label));
+                });
+            }
+            if let Some((i, op)) = action {
+                match op {
+                    0 => self.queue.waiting.swap(i, i - 1),
+                    1 => self.queue.waiting.swap(i, i + 1),
+                    _ => {
+                        self.queue.waiting.remove(i);
+                    }
+                }
             }
         });
         card(ui, |ui| {
@@ -658,6 +720,7 @@ impl App {
     }
     fn settings(&mut self, ui: &mut Ui) {
         self.save_button(ui);
+        self.appearance(ui);
         self.hud_controls(ui);
         card(ui, |ui| {
             let mut cfg = self.cfg.lock().unwrap();
@@ -717,8 +780,52 @@ fn progress(ui: &mut Ui, j: &Job) {
         ui.add(ProgressBar::new(b as f32 / size as f32).show_percentage());
     }
 }
+pub static CHECK_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+impl App {
+    pub fn window_check(ctx: &Context) -> Self {
+        let mut app = Self::create(ctx, true);
+        app.check = Some(0);
+        app
+    }
+    fn input_step(&mut self, input: &mut RawInput) {
+        if let Some(step) = self.check {
+            let index = step / 4;
+            if index < 8 {
+                let dest = (index + 1) % 8;
+                let pos = self.nav[dest];
+                match step % 4 {
+                    1 | 2 => {
+                        input.events.push(Event::PointerMoved(pos));
+                        input.events.push(Event::PointerButton {
+                            pos,
+                            button: PointerButton::Primary,
+                            pressed: step % 4 == 1,
+                            modifiers: Modifiers::default(),
+                        });
+                    }
+                    3 => assert_eq!(self.page, dest, "Navigation did not switch pages"),
+                    _ => {}
+                }
+                self.check = Some(step + 1);
+            }
+        }
+    }
+}
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, _: &Context, input: &mut RawInput) {
+        self.input_step(input)
+    }
+
     fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        if let Some(step) = self.check {
+            if step >= 32 {
+                CHECK_DONE.store(true, std::sync::atomic::Ordering::SeqCst);
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+            return;
+        }
         self.update_data();
         if let Some(t) = &self.tray {
             for action in t.events.try_iter() {
@@ -741,7 +848,7 @@ impl eframe::App for App {
         ctx.request_repaint_after(Duration::from_millis(if self.job.is_some() {
             200
         } else {
-            500
+            1000
         }));
     }
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
@@ -754,6 +861,11 @@ impl eframe::App for App {
 impl App {
     fn paint(&mut self, root: &mut Ui) {
         let ctx = root.ctx().clone();
+        let (bg, panel, _) = PALETTES[self.theme];
+        let accent = self.primary();
+        root.visuals_mut().panel_fill = panel;
+        root.visuals_mut().selection.bg_fill = accent.gamma_multiply(0.32);
+        root.visuals_mut().hyperlink_color = accent;
         Panel::left("rail")
             .resizable(false)
             .exact_size(if self.fold {
@@ -763,11 +875,11 @@ impl App {
             } else {
                 184.
             })
-            .frame(Frame::new().fill(PANEL).inner_margin(12))
+            .frame(Frame::new().fill(panel).inner_margin(12))
             .show_inside(root, |ui| {
                 ui.horizontal(|ui| {
                     if !self.fold {
-                        big(ui, "NYOR", IRIS);
+                        big(ui, "NYOR", accent);
                     }
                     if ui.button(if self.fold { "»" } else { "«" }).clicked() {
                         self.fold = !self.fold
@@ -801,11 +913,7 @@ impl App {
                         .add_sized(
                             [ui.available_width(), 37.],
                             Button::new("")
-                                .fill(Color32::from_rgb(
-                                    16 + (51. * fade) as u8,
-                                    16 + (43. * fade) as u8,
-                                    29 + (78. * fade) as u8,
-                                ))
+                                .fill(panel.lerp_to_gamma(accent, fade * 0.30))
                                 .corner_radius(7),
                         )
                         .on_hover_text(*title);
@@ -816,6 +924,7 @@ impl App {
                         MUTED
                     };
                     let mid = response.rect.center();
+                    self.nav[i] = mid;
                     let anchor = pos2(
                         if self.fold {
                             mid.x
@@ -857,20 +966,20 @@ impl App {
                         if self.fold {
                             "Rust"
                         } else {
-                            "Rust   /   1.8.0 alpha 4"
+                            "Rust   /   1.8.0 alpha 5"
                         },
                     )
                 });
             });
         CentralPanel::default()
-            .frame(Frame::new().fill(BG).inner_margin(20))
+            .frame(Frame::new().fill(bg).inner_margin(20))
             .show_inside(root, |ui| {
                 ui.horizontal(|ui| {
                     big(ui, PAGES[self.page], Color32::WHITE);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let n = self.rate();
                         ui.colored_label(
-                            IRIS,
+                            accent,
                             if n > 0 {
                                 format!("GAMING    /    {n} Mbps")
                             } else {
@@ -956,6 +1065,8 @@ impl App {
                 mode: self.mode,
                 folded: self.fold,
                 target: self.target,
+                theme: self.theme,
+                accent: self.accent,
                 remember: self.remember,
                 hud: self.hud,
             };
@@ -979,7 +1090,7 @@ impl App {
                         self.metrics[i].map_or("—".into(), |n| {
                             format!("{n:.1}{}", if i == 3 { "" } else { "%" })
                         }),
-                        if i % 2 == 0 { IRIS } else { MINT },
+                        if i % 2 == 0 { self.primary() } else { MINT },
                     )
                 }
             });
@@ -1008,7 +1119,7 @@ impl App {
                         ["Processor", "Memory", "GPU engine", "Frame rate"][idx],
                         &series,
                         if idx == 3 { "FPS" } else { "%" },
-                        if i == 0 { IRIS } else { MINT },
+                        if i == 0 { self.primary() } else { MINT },
                         false,
                     );
                 }
@@ -1440,7 +1551,18 @@ impl App {
 /// Exercise only synthetic inputs and headless UI. No external I/O or live adapters.
 pub fn offline_check() {
     let ctx = Context::default();
-    let mut app = App::create(&ctx, true);
+    let mut app = App::window_check(&ctx);
+    for frame in 0..32 {
+        let mut input = RawInput {
+            time: Some(frame as f64 * 0.05),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1150., 760.))),
+            ..Default::default()
+        };
+        app.input_step(&mut input);
+        let _ = ctx.run_ui(input, |ui| app.paint(ui));
+    }
+    assert_eq!(app.page, 0);
+    app.check = None;
     let (tx, rx) = std::sync::mpsc::channel();
     app.rx = rx;
     let cfg = app.cfg.lock().unwrap().clone();
@@ -1464,6 +1586,7 @@ pub fn offline_check() {
         app.update_data();
         assert_eq!(app.rate(), if active { 20 } else { 0 });
         app.page = t as usize % PAGES.len();
+        app.theme = (t as usize / 32) % 4;
         app.fold = t / 8 % 2 == 0;
         let size = if t / 16 % 2 == 0 {
             vec2(860., 600.)
@@ -1554,5 +1677,65 @@ fn nav_icon(p: &Painter, o: Pos2, index: usize, color: Color32) {
             ]);
             line(&[(-3., 0.), (-1., 2.), (3., -2.)]);
         }
+    }
+}
+const PALETTES: [(Color32, Color32, Color32); 4] = [
+    (BG, PANEL, IRIS),
+    (Color32::BLACK, Color32::from_rgb(13, 17, 19), MINT),
+    (
+        Color32::from_rgb(5, 15, 28),
+        Color32::from_rgb(13, 29, 47),
+        Color32::from_rgb(121, 199, 255),
+    ),
+    (
+        Color32::from_rgb(23, 11, 20),
+        Color32::from_rgb(41, 22, 35),
+        Color32::from_rgb(255, 165, 180),
+    ),
+];
+impl App {
+    fn primary(&self) -> Color32 {
+        let Some([r, g, b]) = self.accent else {
+            return PALETTES[self.theme].2;
+        };
+        let color = Color32::from_rgb(r, g, b);
+        if color.intensity() < 0.55 {
+            color.lerp_to_gamma(Color32::WHITE, 0.55)
+        } else {
+            color
+        }
+    }
+    fn appearance(&mut self, ui: &mut Ui) {
+        card(ui, |ui| {
+            ui.strong("Appearance");
+            ui.horizontal_wrapped(|ui| {
+                for (i, name) in ["Iris", "AMOLED", "Ocean", "Rose"].into_iter().enumerate() {
+                    if ui
+                        .selectable_label(self.theme == i, RichText::new(name).color(PALETTES[i].2))
+                        .clicked()
+                    {
+                        self.theme = i;
+                        self.accent = None;
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                sub(ui, "Custom accent");
+                let mut rgb = self
+                    .accent
+                    .unwrap_or(self.primary().to_array()[..3].try_into().unwrap());
+                if ui.color_edit_button_srgb(&mut rgb).changed() {
+                    self.accent = Some(rgb);
+                }
+                if ui.small_button("Reset accent").clicked() {
+                    self.accent = None
+                }
+                ui.colored_label(self.primary(), "Preview");
+            });
+            sub(
+                ui,
+                "Dark accents are lightened for readability. Save to keep your changes.",
+            );
+        });
     }
 }

@@ -158,3 +158,89 @@ mod tests {
         assert!(wait(&c, 123).is_err())
     }
 }
+
+/// URLs never leave memory except for the requested HTTPS transfer.
+pub struct Item {
+    pub label: String,
+    link: String,
+}
+#[derive(Default)]
+pub struct Queue {
+    pub waiting: std::collections::VecDeque<Item>,
+    pub active: Option<String>,
+    pub held: bool,
+}
+impl Queue {
+    pub fn add(&mut self, input: &str) -> Result<()> {
+        if self.waiting.len() >= 20 {
+            return Err("Queue full · 20 waiting files".into());
+        }
+        if input.len() > 8192 {
+            return Err("Link too long".into());
+        }
+        let mut url = parse(input)?;
+        url.set_fragment(None);
+        let ext = nyor::policy::extension(url.path()).ok_or("Unsupported file type")?;
+        let link = url.to_string();
+        if self.waiting.iter().any(|v| v.link == link) {
+            return Err("Already queued".into());
+        }
+        let label = format!(
+            "{}   ·   {}",
+            url.host_str().unwrap_or_default(),
+            ext.to_ascii_uppercase()
+        );
+        self.waiting.push_back(Item { label, link });
+        Ok(())
+    }
+    pub fn take_next(&mut self) -> Option<String> {
+        if self.held || self.active.is_some() {
+            return None;
+        }
+        let item = self.waiting.pop_front()?;
+        self.active = Some(item.label);
+        Some(item.link)
+    }
+    pub fn finish(&mut self) {
+        self.active = None
+    }
+}
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+    #[test]
+    fn sequence() {
+        let mut q = Queue::default();
+        q.add("https://example.com/test.pdf?key=private").unwrap();
+        assert!(!q.waiting[0].label.contains("private"));
+        assert!(q
+            .add("https://example.com/test.pdf?key=private#part")
+            .is_err());
+        q.add("https://example.com/x.jpg").unwrap();
+        q.waiting.swap(0, 1);
+        q.held = true;
+        assert!(q.take_next().is_none());
+        q.held = false;
+        assert!(q.take_next().unwrap().ends_with("jpg"));
+        assert!(q.take_next().is_none());
+        q.finish();
+        assert!(q.take_next().unwrap().ends_with("private"));
+        q.finish();
+        assert!(q.take_next().is_none());
+    }
+    #[test]
+    fn guards() {
+        let mut q = Queue::default();
+        for s in [
+            "http://example.com/f.png",
+            "https://x:y@example.com/f.pdf",
+            "https://example.com/z.exe",
+        ] {
+            assert!(q.add(s).is_err())
+        }
+        for n in 0..20 {
+            q.add(&format!("https://example.com/{n}.png")).unwrap()
+        }
+        assert!(q.add("https://example.com/21.png").is_err());
+    }
+}

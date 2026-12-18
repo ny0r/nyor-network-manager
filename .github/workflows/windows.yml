@@ -153,6 +153,51 @@ jobs:
           if ((Get-FileHash $bin).Hash -ne $env:NYOR_SCAN_HASH) { throw 'Sample changed' }
           if (Get-MpThreatDetection | Where-Object { $_.Resources -match 'nyor' }) { throw 'Detection during runtime check' }
           Write-Host 'Offline Windows check passed for 1200 rounds across eight headless screens.'
+      - name: Probe loopback and public resolvers and sample monitor resources
+        shell: powershell
+        timeout-minutes: 3
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = (Resolve-Path 'rust/target/release/nyor.exe').Path
+          if (!$env:NYOR_SCAN_HASH -or (Get-FileHash $bin).Hash -ne $env:NYOR_SCAN_HASH) { throw 'Unverified sample' }
+          $out = Join-Path $env:RUNNER_TEMP 'nyor-probes.txt'
+          $p = Start-Process $bin -ArgumentList '--network-check' -PassThru -RedirectStandardOutput $out
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          $peak = 0
+          $cpu = 0
+          while (!$p.WaitForExit(500)) {
+            if ($clock.Elapsed.TotalSeconds -gt 90) { $p.Kill(); throw 'Network check timed out' }
+            $p.Refresh()
+            if (!$p.HasExited) {
+              $peak = [Math]::Max([long]$peak, [long]$p.PeakWorkingSet64)
+              $cpu = $p.TotalProcessorTime.TotalSeconds
+            }
+          }
+          $p.WaitForExit()
+          Get-Content $out
+          Write-Host ('Monitor only, sampled peak {0:N1} MiB, CPU {1:N2} seconds during {2:N1} seconds' -f ($peak/1MB),$cpu,$clock.Elapsed.TotalSeconds)
+          if ($p.ExitCode -ne 0) { throw "Monitor check failed with code $($p.ExitCode)" }
+          if (Get-MpThreatDetection | Where-Object { $_.Resources -match 'nyor' }) { throw 'Detection during monitor check' }
+      - name: Exercise native window navigation on the Windows runner
+        shell: powershell
+        timeout-minutes: 2
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = (Resolve-Path 'rust/target/release/nyor.exe').Path
+          if (!$env:NYOR_SCAN_HASH -or (Get-FileHash $bin).Hash -ne $env:NYOR_SCAN_HASH) { throw 'Unverified sample' }
+          $log = Join-Path $env:RUNNER_TEMP 'nyor-window.txt'
+          $p = Start-Process $bin -ArgumentList '--window-check' -PassThru -RedirectStandardError $log
+          if (!$p.WaitForExit(60000)) { $p.Kill(); throw 'Window check timed out' }
+          $p.WaitForExit()
+          Get-Content $log
+          if ($p.ExitCode -eq 2) {
+            Write-Warning 'Window initialization unavailable. Interactive QA remains blocked.'
+          } elseif ($p.ExitCode -ne 0) {
+            throw "Window navigation failed with code $($p.ExitCode)"
+          } else {
+            Write-Host 'Native window passed eight scripted navigation clicks.'
+          }
+          if (Get-MpThreatDetection | Where-Object { $_.Resources -match 'nyor' }) { throw 'Detection during window check' }
       - name: Remove temporary samples
         if: always()
         shell: powershell

@@ -14,6 +14,10 @@ pub struct Profile {
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Prefs {
     #[serde(default)]
+    pub theme: usize,
+    #[serde(default)]
+    pub accent: Option<[u8; 3]>,
+    #[serde(default)]
     pub hud: Hud,
     #[serde(default)]
     pub remember: bool,
@@ -39,6 +43,8 @@ impl Default for Prefs {
             profiles: vec![],
             folded: false,
             target: 1,
+            theme: 0,
+            accent: None,
             hud: Hud::default(),
             remember: false,
         }
@@ -64,6 +70,7 @@ impl Prefs {
             && self.games.chars().count() <= 512
             && self.adapter.len() <= 1024
             && self.target < 3
+            && self.theme < 4
             && self.hud.corner < 4
             && self.hud.size <= 2
             && self.hud.color < 3

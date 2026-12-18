@@ -60,3 +60,23 @@ fn preserve_backup() {
         20
     );
 }
+#[test]
+fn themes_and_older_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("theme.json");
+    let mut s = Prefs::default();
+    s.accent = Some([30, 155, 122]);
+    for theme in 0..4 {
+        s.theme = theme;
+        s.save(&p).unwrap();
+        assert_eq!(s, Prefs::load(&p).unwrap());
+    }
+    s.theme = 4;
+    assert!(s.save(&p).is_err());
+    let mut old = serde_json::to_value(&s).unwrap();
+    old.as_object_mut().unwrap().remove("theme");
+    old.as_object_mut().unwrap().remove("accent");
+    fs::write(&p, serde_json::to_vec(&old).unwrap()).unwrap();
+    let restored = Prefs::load(&p).unwrap();
+    assert_eq!((restored.theme, restored.accent), (0, None));
+}

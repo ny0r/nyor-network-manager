@@ -13,7 +13,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: tools
       - name: Test signing preparation with synthetic data only
-        run: python3 -m unittest discover -s tools -p test_prepare_signing_message.py -v
+        run: python3 -m unittest discover -s tools -p 'test_*.py' -v
   containment:
     runs-on: ubuntu-latest
     steps:

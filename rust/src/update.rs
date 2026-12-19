@@ -521,6 +521,35 @@ mod tests {
     }
 
     #[test]
+    fn signature_rejects_tampering_and_untrusted_keys() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let key = SigningKey::from_bytes(&[42; 32]);
+        let other = SigningKey::from_bytes(&[43; 32]);
+        let manifest = b"synthetic manifest";
+        let mut message = SIGNING_CONTEXT.to_vec();
+        message.extend_from_slice(manifest);
+        let signature: String = key
+            .sign(&message)
+            .to_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let trusted = [key.verifying_key().to_bytes()];
+        assert_eq!(verify_signature(manifest, &signature, &trusted), Ok(()));
+        assert_eq!(
+            verify_signature(b"altered manifest", &signature, &trusted),
+            Err(UpdateError::BadSignature)
+        );
+        assert_eq!(
+            verify_signature(manifest, &signature, &[other.verifying_key().to_bytes()]),
+            Err(UpdateError::BadSignature)
+        );
+        assert_eq!(
+            verify_signature(manifest, &signature, &[]),
+            Err(UpdateError::NoTrustedKeys)
+        );
+    }
+    #[test]
     fn signature_verification_rejects_oversized_input() {
         assert_eq!(
             verify_signature(&vec![0; MANIFEST_MAX_BYTES + 1], "", &[[0; 32]]),

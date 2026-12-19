@@ -211,6 +211,23 @@ mod tests {
         assert!(i.apply(&outside, "1.9.0").is_err());
         assert_eq!(read(&d, "nyor.exe"), "old");
     }
+    #[cfg(windows)]
+    #[test]
+    fn locked_current_file_preserves_staged_update() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (d, i) = setup();
+        let staged = stage(&d);
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(d.path().join("nyor.exe"))
+            .unwrap();
+        assert!(i.apply(&staged, "1.9.0").is_err());
+        drop(lock);
+        assert_eq!(read(&d, "nyor.exe"), "old");
+        assert_eq!(read(&d, "nyor.new"), "new");
+        assert!(!i.pending());
+    }
     #[cfg(unix)]
     #[test]
     fn refuses_symlink_as_staged_update() {

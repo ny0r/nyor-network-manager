@@ -74,6 +74,9 @@ impl Install {
         if staged == current || staged == previous || staged == marker {
             return Err(UpdateError::Io("reserved update path".into()));
         }
+        if fs::symlink_metadata(staged)?.file_type().is_symlink() {
+            return Err(UpdateError::Io("staged file must not be a symlink".into()));
+        }
         if !current.is_file() {
             return Err(UpdateError::Io("current file is missing".into()));
         }

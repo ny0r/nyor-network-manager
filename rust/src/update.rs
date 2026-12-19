@@ -424,7 +424,7 @@ pub struct View {
 }
 pub fn view(state: &State, keys_configured: bool) -> View {
     let (headline, detail, check, download, install) = match state {
-        State::Idle if !keys_configured => (
+        _ if !keys_configured => (
             "Updates paused".to_owned(),
             "Distribution is suspended pending security review. No release signing key is configured.".to_owned(),
             false,
@@ -742,9 +742,15 @@ mod tests {
                 State::Failed("x".into()),
             ] {
                 assert!(!view(&st, keys).can_install);
+                if !keys {
+                    let paused = view(&st, false);
+                    assert_eq!(paused.headline, "Updates paused");
+                    assert!(!paused.can_check && !paused.can_download);
+                }
             }
         }
         assert!(!view(&State::Staged, false).can_install);
+        assert_eq!(view(&State::Staged, false).headline, "Updates paused");
         assert!(view(&State::Staged, true).can_install);
         assert!(!view(&State::Idle, false).can_check);
         assert_eq!(view(&State::Idle, false).headline, "Updates paused");

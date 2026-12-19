@@ -211,6 +211,18 @@ mod tests {
         assert!(i.apply(&outside, "1.9.0").is_err());
         assert_eq!(read(&d, "nyor.exe"), "old");
     }
+    #[cfg(unix)]
+    #[test]
+    fn refuses_symlink_as_staged_update() {
+        let (d, i) = setup();
+        let target = stage(&d);
+        let link = d.path().join("linked.new");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(i.apply(&link, "1.9.0").is_err());
+        assert_eq!(read(&d, "nyor.exe"), "old");
+        assert_eq!(read(&d, "nyor.new"), "new");
+        assert!(!i.pending());
+    }
     #[test]
     fn refuses_current_file_as_staged_update() {
         let (d, i) = setup();

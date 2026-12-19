@@ -240,14 +240,14 @@ fn parse_manifest(
             });
         }
     }
-    if offered <= current {
-        return Ok(Check::UpToDate);
-    }
     check_url(&raw.url, allowed_hosts)?;
     if raw.size == 0 || raw.size > crate::policy::MAX_BYTES {
         return Err(UpdateError::TooLarge);
     }
     let sha256 = hex32(&raw.sha256).ok_or(UpdateError::BadDigest)?;
+    if offered <= current {
+        return Ok(Check::UpToDate);
+    }
     Ok(Check::Available(Release {
         version: raw.version,
         url: raw.url,

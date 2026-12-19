@@ -128,7 +128,9 @@ impl Install {
             return Err(UpdateError::Io("staged file must be a regular file".into()));
         }
         if previous.exists() {
-            return Err(UpdateError::Io("previous rollback file already exists".into()));
+            return Err(UpdateError::Io(
+                "previous rollback file already exists".into(),
+            ));
         }
         if !current.is_file() {
             return Err(UpdateError::Io("current file is missing".into()));
@@ -203,7 +205,7 @@ mod tests {
     fn setup() -> (tempfile::TempDir, Install) {
         let d = tempfile::tempdir().unwrap();
         fs::write(d.path().join("nyor.exe"), b"old").unwrap();
-        fs::write(d.path().join("settings.json"), b"{\"v\":1}").unwrap();
+        fs::write(d.path().join("settings.json"), b"{\\"v\\":1}").unwrap();
         let i = Install::standard(d.path(), Some(d.path().join("settings.json")));
         (d, i)
     }
@@ -222,10 +224,10 @@ mod tests {
         assert_eq!(read(&d, "nyor.exe"), "new");
         assert_eq!(read(&d, "nyor.previous.exe"), "old");
         assert!(i.pending());
-        fs::write(d.path().join("settings.json"), b"{\"v\":2}").unwrap();
+        fs::write(d.path().join("settings.json"), b"{\\"v\\":2}").unwrap();
         assert_eq!(i.recover().unwrap(), Recovery::RolledBack);
         assert_eq!(read(&d, "nyor.exe"), "old");
-        assert_eq!(read(&d, "settings.json"), "{\"v\":1}");
+        assert_eq!(read(&d, "settings.json"), "{\\"v\\":1}");
         assert!(!i.pending());
         assert_eq!(i.recover().unwrap(), Recovery::Clean);
     }
@@ -240,7 +242,7 @@ mod tests {
         assert_eq!(read(&d, "nyor.previous.exe"), "old");
         fs::remove_dir(d.path().join("settings.json")).unwrap();
         assert_eq!(i.recover().unwrap(), Recovery::RolledBack);
-        assert_eq!(read(&d, "settings.json"), "{\"v\":1}");
+        assert_eq!(read(&d, "settings.json"), "{\\"v\\":1}");
     }
     #[test]
     fn confirmed_update_is_kept() {
@@ -259,7 +261,6 @@ mod tests {
         assert!(i.apply(&missing, "1.9.0").is_err());
         assert_eq!(read(&d, "nyor.exe"), "old");
         assert!(!i.pending());
-        // A staged file outside the install folder is refused.
         let other = tempfile::tempdir().unwrap();
         let outside = other.path().join("nyor.new");
         fs::write(&outside, b"new").unwrap();

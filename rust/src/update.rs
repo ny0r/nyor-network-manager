@@ -689,6 +689,18 @@ mod tests {
         (d, p, release)
     }
     #[test]
+    fn verification_rejects_invalid_size_and_directory() {
+        let (d, p, mut r) = staged(b"fixture");
+        assert!(matches!(
+            verify_file(d.path(), &r),
+            Err(UpdateError::Io(_))
+        ));
+        r.size = 0;
+        assert_eq!(verify_file(&p, &r), Err(UpdateError::TooLarge));
+        r.size = u64::MAX;
+        assert_eq!(verify_file(&p, &r), Err(UpdateError::TooLarge));
+    }
+    #[test]
     fn verifies_good_and_rejects_tampered_files() {
         let (_d, p, r) = staged(b"genuine release bytes");
         assert_eq!(verify_file(&p, &r), Ok(()));

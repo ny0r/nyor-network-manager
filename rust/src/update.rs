@@ -2,8 +2,8 @@
 //!
 //! This module performs no network access and never launches or replaces anything.
 //! It is inert until a caller supplies a host allowlist. The default is empty, so
-//! every manifest is rejected. Signature checks (Phase 4) must be added before any
-//! caller may install a verified file.
+//! every manifest is rejected. Signature verification is implemented, but no
+//! publisher key is configured and installation remains disabled.
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{

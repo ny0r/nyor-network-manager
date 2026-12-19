@@ -46,18 +46,67 @@ impl Install {
     fn path(&self, name: &str) -> PathBuf {
         self.dir.join(name)
     }
+
+    /// Reserved install names must be single, ordinary file-name components.
+    /// Public fields are validated on every operation because callers can mutate them.
+    fn validate_layout(&self) -> io::Result<()> {
+        fn valid_name(name: &str) -> bool {
+            let mut components = Path::new(name).components();
+            matches!(components.next(), Some(std::path::Component::Normal(_)))
+                && components.next().is_none()
+                && !name.is_empty()
+        }
+
+        if !valid_name(&self.current)
+            || !valid_name(&self.previous)
+            || !valid_name(&self.marker)
+            || self.current == self.previous
+            || self.current == self.marker
+            || self.previous == self.marker
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid or conflicting reserved update filename",
+            ));
+        }
+
+        let dir_meta = fs::symlink_metadata(&self.dir)?;
+        if !dir_meta.file_type().is_dir() || dir_meta.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "install path must be a real directory",
+            ));
+        }
+
+        for name in [&self.current, &self.previous, &self.marker] {
+            match fs::symlink_metadata(self.path(name)) {
+                Ok(meta) if meta.file_type().is_symlink() || !meta.file_type().is_file() => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "reserved update path must be a regular file",
+                    ));
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
     fn snapshot(&self) -> Option<PathBuf> {
         self.settings
             .as_ref()
             .map(|p| p.with_extension("preupdate.json"))
     }
     pub fn pending(&self) -> bool {
-        self.path(&self.marker).exists()
+        self.validate_layout().is_ok() && self.path(&self.marker).is_file()
     }
 
     /// Swap `staged` in as the current file. `staged` must sit in the install
     /// directory so that every step is a same-volume rename.
     pub fn apply(&self, staged: &Path, version: &str) -> Result<(), UpdateError> {
+        self.validate_layout()?;
         if self.pending() {
             return Err(UpdateError::Io("previous update is not confirmed".into()));
         }
@@ -74,8 +123,12 @@ impl Install {
         if staged == current || staged == previous || staged == marker {
             return Err(UpdateError::Io("reserved update path".into()));
         }
-        if fs::symlink_metadata(staged)?.file_type().is_symlink() {
-            return Err(UpdateError::Io("staged file must not be a symlink".into()));
+        let staged_meta = fs::symlink_metadata(staged)?;
+        if !staged_meta.file_type().is_file() || staged_meta.file_type().is_symlink() {
+            return Err(UpdateError::Io("staged file must be a regular file".into()));
+        }
+        if previous.exists() {
+            return Err(UpdateError::Io("previous rollback file already exists".into()));
         }
         if !current.is_file() {
             return Err(UpdateError::Io("current file is missing".into()));
@@ -105,6 +158,7 @@ impl Install {
 
     /// Call after the new version has started and drawn its window.
     pub fn confirm(&self) -> Result<(), UpdateError> {
+        self.validate_layout()?;
         match fs::remove_file(self.path(&self.marker)) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
@@ -113,6 +167,7 @@ impl Install {
 
     /// Call early at every start. Undoes an update that was never confirmed.
     pub fn recover(&self) -> Result<Recovery, UpdateError> {
+        self.validate_layout()?;
         let marker = self.path(&self.marker);
         if !marker.exists() {
             return Ok(Recovery::Clean);
@@ -254,6 +309,42 @@ mod tests {
         assert!(i.apply(&stage(&d), "1.9.1").is_err());
         assert_eq!(read(&d, "nyor.exe"), "new");
     }
+    #[test]
+    fn rejects_traversal_and_conflicting_reserved_names() {
+        let (d, mut i) = setup();
+        let staged = stage(&d);
+        i.current = "../outside.exe".into();
+        assert!(i.apply(&staged, "1.9.0").is_err());
+        assert_eq!(read(&d, "nyor.exe"), "old");
+        i.current = "nyor.exe".into();
+        i.previous = "nyor.exe".into();
+        assert!(i.recover().is_err());
+        assert_eq!(read(&d, "nyor.exe"), "old");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinked_reserved_current_and_marker() {
+        let (d, i) = setup();
+        let outside = d.path().join("outside");
+        fs::write(&outside, b"outside").unwrap();
+        fs::remove_file(d.path().join("nyor.exe")).unwrap();
+        std::os::unix::fs::symlink(&outside, d.path().join("nyor.exe")).unwrap();
+        assert!(i.apply(&stage(&d), "1.9.0").is_err());
+        assert_eq!(fs::read(&outside).unwrap(), b"outside");
+
+        fs::remove_file(d.path().join("nyor.exe")).unwrap();
+        fs::write(d.path().join("nyor.exe"), b"old").unwrap();
+        fs::write(d.path().join("marker-target"), b"marker").unwrap();
+        std::os::unix::fs::symlink(
+            d.path().join("marker-target"),
+            d.path().join("update.pending"),
+        )
+        .unwrap();
+        assert!(i.recover().is_err());
+        assert_eq!(fs::read(d.path().join("marker-target")).unwrap(), b"marker");
+    }
+
     #[test]
     fn missing_previous_is_reported_and_marker_cleared() {
         let (d, i) = setup();

@@ -199,8 +199,7 @@ pub fn check_url(url: &str, allowed_hosts: &[&str]) -> Result<(), UpdateError> {
         return Err(UpdateError::BadUrl("no query or fragment"));
     }
     let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
-    if path.is_empty() || path.contains('%') || path.split('/').any(|p| p == ".." || p == ".")
-    {
+    if path.is_empty() || path.contains('%') || path.split('/').any(|p| p == ".." || p == ".") {
         return Err(UpdateError::BadUrl("direct file path required"));
     }
     if authority.contains(['@', ':']) {

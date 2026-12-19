@@ -119,12 +119,12 @@ impl Install {
             fs::remove_file(&marker)?;
             return Ok(Recovery::NoPrevious);
         }
-        fs::rename(&previous, self.path(&self.current))?;
         if let (Some(dst), Some(snap)) = (&self.settings, self.snapshot()) {
             if snap.is_file() {
                 copy_atomic(&snap, dst)?;
             }
         }
+        fs::rename(&previous, self.path(&self.current))?;
         fs::remove_file(&marker)?;
         Ok(Recovery::RolledBack)
     }
@@ -170,6 +170,19 @@ mod tests {
         assert_eq!(read(&d, "settings.json"), "{\"v\":1}");
         assert!(!i.pending());
         assert_eq!(i.recover().unwrap(), Recovery::Clean);
+    }
+    #[test]
+    fn failed_settings_restore_preserves_rollback_file() {
+        let (d, i) = setup();
+        i.apply(&stage(&d), "1.9.0").unwrap();
+        fs::remove_file(d.path().join("settings.json")).unwrap();
+        fs::create_dir(d.path().join("settings.json")).unwrap();
+        assert!(i.recover().is_err());
+        assert!(i.pending());
+        assert_eq!(read(&d, "nyor.previous.exe"), "old");
+        fs::remove_dir(d.path().join("settings.json")).unwrap();
+        assert_eq!(i.recover().unwrap(), Recovery::RolledBack);
+        assert_eq!(read(&d, "settings.json"), "{\"v\":1}");
     }
     #[test]
     fn confirmed_update_is_kept() {

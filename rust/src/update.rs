@@ -691,10 +691,7 @@ mod tests {
     #[test]
     fn verification_rejects_invalid_size_and_directory() {
         let (d, p, mut r) = staged(b"fixture");
-        assert!(matches!(
-            verify_file(d.path(), &r),
-            Err(UpdateError::Io(_))
-        ));
+        assert!(matches!(verify_file(d.path(), &r), Err(UpdateError::Io(_))));
         r.size = 0;
         assert_eq!(verify_file(&p, &r), Err(UpdateError::TooLarge));
         r.size = u64::MAX;

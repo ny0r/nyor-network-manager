@@ -3,6 +3,17 @@ on: [push, workflow_dispatch]
 permissions:
   contents: read
 jobs:
+  signing-tools:
+    name: Offline signing tool regression tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: tools
+      - name: Test signing preparation with synthetic data only
+        run: python3 -m unittest discover -s tools -p 'test_*.py' -v
   containment:
     runs-on: ubuntu-latest
     steps:

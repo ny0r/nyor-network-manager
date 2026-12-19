@@ -141,8 +141,18 @@ impl Prefs {
         p.validate()?;
         Ok(p)
     }
+    /// Read a validated backup without modifying either settings file.
+    pub fn load_backup(path: &Path) -> io::Result<Self> {
+        Self::load(&path.with_extension("previous.json"))
+    }
     pub fn save(&self, path: &Path) -> io::Result<()> {
         self.validate()?;
+        if self.schema != SCHEMA {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Cannot save an unsupported settings schema",
+            ));
+        }
         let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
         fs::create_dir_all(dir)?;
         let mut f = tempfile::NamedTempFile::new_in(dir)?;
@@ -182,6 +192,21 @@ mod tests {
         assert_eq!(Prefs::load(&path).unwrap().cap, 45);
         fs::write(&path, "{").unwrap();
         assert!(Prefs::load(&path).is_err());
+        assert_eq!(Prefs::load_backup(&path).unwrap().cap, 20);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{");
+        fs::write(path.with_extension("previous.json"), "{").unwrap();
+        assert!(Prefs::load_backup(&path).is_err());
+    }
+    #[test]
+    fn unsupported_schema_cannot_overwrite_settings() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("s.json");
+        let mut p = Prefs::default();
+        p.save(&path).unwrap();
+        let original = fs::read(&path).unwrap();
+        p.schema = SCHEMA + 1;
+        assert!(p.save(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
     }
     #[test]
     fn profiles() {

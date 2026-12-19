@@ -2,8 +2,8 @@
 //!
 //! This module performs no network access and never launches or replaces anything.
 //! It is inert until a caller supplies a host allowlist. The default is empty, so
-//! every manifest is rejected. Signature checks (Phase 4) must be added before any
-//! caller may install a verified file.
+//! every manifest is rejected. Signature verification is implemented, but no
+//! publisher key is configured and installation remains disabled.
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -199,7 +199,7 @@ pub fn check_url(url: &str, allowed_hosts: &[&str]) -> Result<(), UpdateError> {
         return Err(UpdateError::BadUrl("no query or fragment"));
     }
     let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
-    if path.is_empty() || path.split('/').any(|p| p == ".." || p == ".") {
+    if path.is_empty() || path.contains('%') || path.split('/').any(|p| p == ".." || p == ".") {
         return Err(UpdateError::BadUrl("direct file path required"));
     }
     if authority.contains(['@', ':']) {
@@ -240,14 +240,14 @@ fn parse_manifest(
             });
         }
     }
-    if offered <= current {
-        return Ok(Check::UpToDate);
-    }
     check_url(&raw.url, allowed_hosts)?;
     if raw.size == 0 || raw.size > crate::policy::MAX_BYTES {
         return Err(UpdateError::TooLarge);
     }
     let sha256 = hex32(&raw.sha256).ok_or(UpdateError::BadDigest)?;
+    if offered <= current {
+        return Ok(Check::UpToDate);
+    }
     Ok(Check::Available(Release {
         version: raw.version,
         url: raw.url,
@@ -272,6 +272,9 @@ pub fn verify_signature(
     use ed25519_dalek::{Signature, VerifyingKey};
     if keys.is_empty() {
         return Err(UpdateError::NoTrustedKeys);
+    }
+    if manifest.len() > MANIFEST_MAX_BYTES {
+        return Err(UpdateError::ManifestTooLarge);
     }
     let sig: [u8; 64] = hex_array(signature_hex.trim()).ok_or(UpdateError::BadSignature)?;
     let sig = Signature::from_bytes(&sig);
@@ -328,6 +331,12 @@ impl Label for serde_json::Error {
 /// Stream a finished download through SHA-256 and compare size and digest.
 /// Reads at most `size + 1` bytes so an oversized file cannot exhaust time or memory.
 pub fn verify_file(path: &Path, release: &Release) -> Result<(), UpdateError> {
+    if release.size == 0 || release.size > crate::policy::MAX_BYTES {
+        return Err(UpdateError::TooLarge);
+    }
+    if !fs::symlink_metadata(path)?.file_type().is_file() {
+        return Err(UpdateError::Io("update must be a regular file".into()));
+    }
     let file = fs::File::open(path)?;
     let actual_len = file.metadata()?.len();
     if actual_len != release.size {
@@ -421,16 +430,16 @@ pub struct View {
 }
 pub fn view(state: &State, keys_configured: bool) -> View {
     let (headline, detail, check, download, install) = match state {
-        State::Idle if !keys_configured => (
-            "Updates unavailable".to_owned(),
-            "No release signing key is configured in this build.".to_owned(),
+        _ if !keys_configured => (
+            "Updates paused".to_owned(),
+            "Distribution is suspended pending security review. No release signing key is configured.".to_owned(),
             false,
             false,
             false,
         ),
         State::Idle => (
-            "Up to date".into(),
-            "No check in progress.".into(),
+            "Ready to check".into(),
+            "No update check in progress.".into(),
             true,
             false,
             false,
@@ -482,8 +491,8 @@ pub fn view(state: &State, keys_configured: bool) -> View {
         headline,
         detail,
         can_check: check,
-        can_download: download,
-        can_install: install,
+        can_download: download && keys_configured,
+        can_install: install && keys_configured,
     }
 }
 /// One-line status for the Security panel.
@@ -517,6 +526,42 @@ mod tests {
         parse_manifest(m.as_bytes(), "1.8.0-alpha.13", HOSTS)
     }
 
+    #[test]
+    fn signature_rejects_tampering_and_untrusted_keys() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let key = SigningKey::from_bytes(&[42; 32]);
+        let other = SigningKey::from_bytes(&[43; 32]);
+        let manifest = b"synthetic manifest";
+        let mut message = SIGNING_CONTEXT.to_vec();
+        message.extend_from_slice(manifest);
+        let signature: String = key
+            .sign(&message)
+            .to_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let trusted = [key.verifying_key().to_bytes()];
+        assert_eq!(verify_signature(manifest, &signature, &trusted), Ok(()));
+        assert_eq!(
+            verify_signature(b"altered manifest", &signature, &trusted),
+            Err(UpdateError::BadSignature)
+        );
+        assert_eq!(
+            verify_signature(manifest, &signature, &[other.verifying_key().to_bytes()]),
+            Err(UpdateError::BadSignature)
+        );
+        assert_eq!(
+            verify_signature(manifest, &signature, &[]),
+            Err(UpdateError::NoTrustedKeys)
+        );
+    }
+    #[test]
+    fn signature_verification_rejects_oversized_input() {
+        assert_eq!(
+            verify_signature(&vec![0; MANIFEST_MAX_BYTES + 1], "", &[[0; 32]]),
+            Err(UpdateError::ManifestTooLarge)
+        );
+    }
     #[test]
     fn versions_order() {
         let v = |s| Version::parse(s).unwrap();
@@ -578,6 +623,8 @@ mod tests {
             "https://updates.example.org/a.zip?token=1",
             "https://updates.example.org/a.zip#x",
             "https://updates.example.org/../a.zip",
+            "https://updates.example.org/%2e%2e/a.zip",
+            "https://updates.example.org/a%2fb.zip",
             "https://updates.example.org",
             "https://updates.example.org.evil.test/a.zip",
             "https://evil.test/updates.example.org/a.zip",
@@ -642,6 +689,15 @@ mod tests {
         (d, p, release)
     }
     #[test]
+    fn verification_rejects_invalid_size_and_directory() {
+        let (d, p, mut r) = staged(b"fixture");
+        assert!(matches!(verify_file(d.path(), &r), Err(UpdateError::Io(_))));
+        r.size = 0;
+        assert_eq!(verify_file(&p, &r), Err(UpdateError::TooLarge));
+        r.size = u64::MAX;
+        assert_eq!(verify_file(&p, &r), Err(UpdateError::TooLarge));
+    }
+    #[test]
     fn verifies_good_and_rejects_tampered_files() {
         let (_d, p, r) = staged(b"genuine release bytes");
         assert_eq!(verify_file(&p, &r), Ok(()));
@@ -701,11 +757,20 @@ mod tests {
                 State::Failed("x".into()),
             ] {
                 assert!(!view(&st, keys).can_install);
+                if !keys {
+                    let paused = view(&st, false);
+                    assert_eq!(paused.headline, "Updates paused");
+                    assert!(!paused.can_check && !paused.can_download);
+                }
             }
         }
         assert!(!view(&State::Staged, false).can_install);
+        assert_eq!(view(&State::Staged, false).headline, "Updates paused");
         assert!(view(&State::Staged, true).can_install);
         assert!(!view(&State::Idle, false).can_check);
+        assert_eq!(view(&State::Idle, false).headline, "Updates paused");
+        assert!(!view(&State::Available(r), false).can_download);
+        assert_eq!(view(&State::Idle, true).headline, "Ready to check");
         assert!(view(&State::Failed("Download stopped".into()), true)
             .detail
             .contains("Nothing was changed"));

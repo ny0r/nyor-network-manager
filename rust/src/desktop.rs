@@ -286,7 +286,7 @@ impl App {
         let mut notice = String::new();
         let pref = if let Some(p) = path.as_ref().filter(|p| p.exists()) {
             Prefs::load(p).unwrap_or_else(|_| {
-                if let Ok(old) = Prefs::load(&p.with_extension("previous.json")) {
+                if let Ok(old) = Prefs::load_backup(p) {
                     notice = "Recovered previous settings. Review before saving.".into();
                     old
                 } else {
@@ -2310,6 +2310,11 @@ impl App {
             ui.strong("Updates");
             big(ui, &v.headline, GOLD);
             sub(ui, &v.detail);
+            ui.separator();
+            sub(
+                ui,
+                format!("Installed version: {}", env!("CARGO_PKG_VERSION")),
+            );
             ui.horizontal(|ui| {
                 ui.add_enabled(false, Button::new("Check for updates"));
                 ui.add_enabled(false, Button::new("Download"));
@@ -2317,7 +2322,7 @@ impl App {
             });
             sub(
                 ui,
-                "Preview only. Updates stay off while the release hold is active.",
+                "Updates remain disabled until security review and publisher verification are complete.",
             );
         });
         card(ui, |ui| {

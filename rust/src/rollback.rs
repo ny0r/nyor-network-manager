@@ -71,6 +71,12 @@ impl Install {
             self.path(&self.previous),
             self.path(&self.marker),
         );
+        if staged == current || staged == previous || staged == marker {
+            return Err(UpdateError::Io("reserved update path".into()));
+        }
+        if fs::symlink_metadata(staged)?.file_type().is_symlink() {
+            return Err(UpdateError::Io("staged file must not be a symlink".into()));
+        }
         if !current.is_file() {
             return Err(UpdateError::Io("current file is missing".into()));
         }
@@ -89,7 +95,9 @@ impl Install {
             Ok(())
         };
         if let Err(e) = swap() {
-            let _ = fs::remove_file(&marker);
+            if current.is_file() {
+                let _ = fs::remove_file(&marker);
+            }
             return Err(e.into());
         }
         Ok(())
@@ -114,12 +122,12 @@ impl Install {
             fs::remove_file(&marker)?;
             return Ok(Recovery::NoPrevious);
         }
-        fs::rename(&previous, self.path(&self.current))?;
         if let (Some(dst), Some(snap)) = (&self.settings, self.snapshot()) {
             if snap.is_file() {
                 copy_atomic(&snap, dst)?;
             }
         }
+        fs::rename(&previous, self.path(&self.current))?;
         fs::remove_file(&marker)?;
         Ok(Recovery::RolledBack)
     }
@@ -167,6 +175,19 @@ mod tests {
         assert_eq!(i.recover().unwrap(), Recovery::Clean);
     }
     #[test]
+    fn failed_settings_restore_preserves_rollback_file() {
+        let (d, i) = setup();
+        i.apply(&stage(&d), "1.9.0").unwrap();
+        fs::remove_file(d.path().join("settings.json")).unwrap();
+        fs::create_dir(d.path().join("settings.json")).unwrap();
+        assert!(i.recover().is_err());
+        assert!(i.pending());
+        assert_eq!(read(&d, "nyor.previous.exe"), "old");
+        fs::remove_dir(d.path().join("settings.json")).unwrap();
+        assert_eq!(i.recover().unwrap(), Recovery::RolledBack);
+        assert_eq!(read(&d, "settings.json"), "{\"v\":1}");
+    }
+    #[test]
     fn confirmed_update_is_kept() {
         let (d, i) = setup();
         i.apply(&stage(&d), "1.9.0").unwrap();
@@ -189,6 +210,42 @@ mod tests {
         fs::write(&outside, b"new").unwrap();
         assert!(i.apply(&outside, "1.9.0").is_err());
         assert_eq!(read(&d, "nyor.exe"), "old");
+    }
+    #[cfg(windows)]
+    #[test]
+    fn locked_current_file_preserves_staged_update() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (d, i) = setup();
+        let staged = stage(&d);
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(d.path().join("nyor.exe"))
+            .unwrap();
+        assert!(i.apply(&staged, "1.9.0").is_err());
+        drop(lock);
+        assert_eq!(read(&d, "nyor.exe"), "old");
+        assert_eq!(read(&d, "nyor.new"), "new");
+        assert!(!i.pending());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn refuses_symlink_as_staged_update() {
+        let (d, i) = setup();
+        let target = stage(&d);
+        let link = d.path().join("linked.new");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(i.apply(&link, "1.9.0").is_err());
+        assert_eq!(read(&d, "nyor.exe"), "old");
+        assert_eq!(read(&d, "nyor.new"), "new");
+        assert!(!i.pending());
+    }
+    #[test]
+    fn refuses_current_file_as_staged_update() {
+        let (d, i) = setup();
+        assert!(i.apply(&d.path().join("nyor.exe"), "1.9.0").is_err());
+        assert_eq!(read(&d, "nyor.exe"), "old");
+        assert!(!i.pending());
     }
     #[test]
     fn refuses_a_second_update_until_confirmed() {

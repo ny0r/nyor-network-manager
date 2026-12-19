@@ -2311,7 +2311,10 @@ impl App {
             big(ui, &v.headline, GOLD);
             sub(ui, &v.detail);
             ui.separator();
-            sub(ui, format!("Installed version: {}", env!("CARGO_PKG_VERSION")));
+            sub(
+                ui,
+                format!("Installed version: {}", env!("CARGO_PKG_VERSION")),
+            );
             ui.horizontal(|ui| {
                 ui.add_enabled(false, Button::new("Check for updates"));
                 ui.add_enabled(false, Button::new("Download"));

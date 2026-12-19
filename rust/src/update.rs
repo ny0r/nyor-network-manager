@@ -331,6 +331,12 @@ impl Label for serde_json::Error {
 /// Stream a finished download through SHA-256 and compare size and digest.
 /// Reads at most `size + 1` bytes so an oversized file cannot exhaust time or memory.
 pub fn verify_file(path: &Path, release: &Release) -> Result<(), UpdateError> {
+    if release.size == 0 || release.size > crate::policy::MAX_BYTES {
+        return Err(UpdateError::TooLarge);
+    }
+    if !fs::symlink_metadata(path)?.file_type().is_file() {
+        return Err(UpdateError::Io("update must be a regular file".into()));
+    }
     let file = fs::File::open(path)?;
     let actual_len = file.metadata()?.len();
     if actual_len != release.size {

@@ -199,7 +199,8 @@ pub fn check_url(url: &str, allowed_hosts: &[&str]) -> Result<(), UpdateError> {
         return Err(UpdateError::BadUrl("no query or fragment"));
     }
     let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
-    if path.is_empty() || path.split('/').any(|p| p == ".." || p == ".") {
+    if path.is_empty() || path.contains('%') || path.split('/').any(|p| p == ".." || p == ".")
+    {
         return Err(UpdateError::BadUrl("direct file path required"));
     }
     if authority.contains(['@', ':']) {
@@ -588,6 +589,8 @@ mod tests {
             "https://updates.example.org/a.zip?token=1",
             "https://updates.example.org/a.zip#x",
             "https://updates.example.org/../a.zip",
+            "https://updates.example.org/%2e%2e/a.zip",
+            "https://updates.example.org/a%2fb.zip",
             "https://updates.example.org",
             "https://updates.example.org.evil.test/a.zip",
             "https://evil.test/updates.example.org/a.zip",
